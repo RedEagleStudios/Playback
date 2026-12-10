@@ -2100,7 +2100,7 @@ bool ReplaySession::updateSubjectFollow() {
     if (exporting) mTeleportToSubjectPending = false;
     if (!following && !mTeleportToSubjectPending) return false;
 
-    if (!mNetworkHandler || !isReplayWorldReady() || mPendingSnapshotApply || isSeekPending()) return following;
+    if (!mNetworkHandler || !canFollowSubject()) return following;
 
     auto const sampled = sampleSubjectFollowState();
     if (!sampled) return following;
@@ -2166,8 +2166,8 @@ std::optional<keyframe::CameraRenderState> ReplaySession::pinFollowObserverForRe
         mFollowHeldPose.reset();
         return std::nullopt;
     }
-    // The tick stops while chunks or a snapshot stream in, but frames keep coming: keep the last pose.
-    if (!isReplayWorldReady() || mPendingSnapshotApply || isSeekPending()) return mFollowHeldPose;
+    // A snapshot or a seek rebuilds the subject while frames keep coming: keep the last pose.
+    if (!canFollowSubject()) return mFollowHeldPose;
 
     auto state = sampleSubjectFollowState();
     if (!state) return mFollowHeldPose;

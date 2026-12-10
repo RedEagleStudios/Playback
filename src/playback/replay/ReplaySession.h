@@ -886,6 +886,14 @@ public:
             && !mApplyingChunkSnapshot && !mChunkInjectionPending;
     }
 
+    // Whether the follow view can take the subject's recorded pose. Unlike isReplayWorldReady, chunks the recording
+    // streams in during playback do not stop it: the ticks run between their batches and the subject moves through
+    // them, so a follow view held for them fell behind a fast subject and jumped back when they finished.
+    [[nodiscard]] bool canFollowSubject() const {
+        return mActive && mReplayWorldJoined && mWorldReady && !mReplayFailed && !mPendingReplayDimension
+            && !mApplyingChunkSnapshot && !mPendingSnapshotApply && !isSeekPending();
+    }
+
     [[nodiscard]] Player* getReplayPlayer() const noexcept { return mReplayPlayer; }
 
     // Something outside the replay rewrites the level clock between render passes; export pins it before each pass.
