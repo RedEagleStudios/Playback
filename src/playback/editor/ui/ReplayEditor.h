@@ -80,6 +80,8 @@ public:
 
     [[nodiscard]] bool  isHudElementShown(visuals::HudElement element) const override;
     void                setHudElementShown(visuals::HudElement element, bool shown) override;
+    [[nodiscard]] bool  isRecorderNameTagShown() const override;
+    void                setRecorderNameTagShown(bool shown) override;
     [[nodiscard]] bool  isPreviewAudioMuted() const override;
     void                setPreviewAudioMuted(bool muted) override;
     [[nodiscard]] float previewAudioVolume() const override;

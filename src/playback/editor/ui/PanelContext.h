@@ -65,6 +65,8 @@ public:
     // What the replay shows and plays; the HUD choices carry over to an export, the audio ones are preview-only.
     [[nodiscard]] virtual bool  isHudElementShown(visuals::HudElement element) const        = 0;
     virtual void                setHudElementShown(visuals::HudElement element, bool shown) = 0;
+    [[nodiscard]] virtual bool  isRecorderNameTagShown() const                              = 0;
+    virtual void                setRecorderNameTagShown(bool shown)                         = 0;
     [[nodiscard]] virtual bool  isPreviewAudioMuted() const                                 = 0;
     virtual void                setPreviewAudioMuted(bool muted)                            = 0;
     [[nodiscard]] virtual float previewAudioVolume() const                                  = 0;
