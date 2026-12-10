@@ -95,46 +95,82 @@ TEST_CASE("animation state: a reader refuses what it cannot read") {
     }
 }
 
-TEST_CASE("animation state: deltas carry only what changed") {
-    auto const before = player(0.0f, "animation.re_of.player.kronos.body.idle", 1.0f, 100);
+TEST_CASE("animation state: deltas carry only what strays from what a reader expects") {
+    // What a reader of a keyframe at tick 0 expects at tick 1: every time and the age one tick on.
+    Model model;
+    model.apply({RecordKind::Keyframe, {player(0.0f, "animation.re_of.player.kronos.body.idle", 1.0f, 100)}, {}}, 0);
+    auto const expected = model.at(1).front();
+    auto       onTime   = [] {
+        auto actor                         = player(0.0f, "animation.re_of.player.kronos.body.idle", 1.05f, 101);
+        actor.own.controllers[1].stateTime = 30.05f;
+        actor.children[0].component.controllers[0].stateTime = 2.05f;
+        return actor;
+    };
 
-    SUBCASE("nothing but time passing") {
-        auto after                         = player(0.0f, "animation.re_of.player.kronos.body.idle", 1.05f, 101);
-        after.own.controllers[1].stateTime = 30.05f;
-        CHECK_FALSE(diffActor(&before, after, 1));
+    SUBCASE("nothing but time passing, within a frame of the clock") {
+        auto after                         = onTime();
+        after.own.controllers[0].stateTime = 1.08f;
+        CHECK_FALSE(diffActor(&expected, after));
     }
     SUBCASE("a variable and a state change") {
-        auto const after = player(3.0f, "animation.re_of.player.kronos.reap_1", 0.01f, 101);
-        auto const diff  = diffActor(&before, after, 1);
+        auto       after = player(3.0f, "animation.re_of.player.kronos.reap_1", 0.01f, 101);
+        auto const diff  = diffActor(&expected, after);
         REQUIRE(diff);
         CHECK_FALSE(diff->tickCount);
         REQUIRE(diff->own.variables.size() == 1);
         CHECK(diff->own.variables[0].first == "variable.kronos_action");
         REQUIRE(diff->own.controllers.size() == 1);
         CHECK(diff->own.controllers[0].state == "animation.re_of.player.kronos.reap_1");
-        CHECK(diff->children.empty());
     }
     SUBCASE("a state entered again") {
-        auto const after = player(0.0f, "animation.re_of.player.kronos.body.idle", 0.02f, 101);
-        auto const diff  = diffActor(&before, after, 1);
+        auto after                             = onTime();
+        after.own.controllers[0].stateTime     = 0.02f;
+        after.own.controllers[0].clips[0].time = 0.02f;
+        auto const diff                        = diffActor(&expected, after);
         REQUIRE(diff);
         CHECK(diff->own.controllers.size() == 1);
     }
+    SUBCASE("a clip that runs on its own clock") {
+        // A clip held by a custom anim_time_update still reads 1.0, a reader would have run it on to 1.05 and on.
+        auto after                             = onTime();
+        after.own.controllers[0].clips[0].time = 0.9f;
+        auto const diff                        = diffActor(&expected, after);
+        REQUIRE(diff);
+        REQUIRE(diff->own.controllers.size() == 1);
+        CHECK(diff->own.controllers[0].clips[0].time == 0.9f);
+    }
     SUBCASE("an age that jumped (respawn)") {
-        auto const diff = diffActor(&before, player(0.0f, "animation.re_of.player.kronos.body.idle", 1.05f, 3), 1);
+        auto after      = onTime();
+        after.tickCount = 3;
+        auto const diff = diffActor(&expected, after);
         REQUIRE(diff);
         CHECK(diff->tickCount == 3);
     }
     SUBCASE("an attachable that changed") {
-        auto after                         = player(0.0f, "animation.re_of.player.kronos.body.idle", 1.05f, 101);
-        after.own.controllers[1].stateTime = 30.05f;
+        auto after                                      = onTime();
         after.children[0].component.variables[0].second = 1.0f;
-        auto const diff                                 = diffActor(&before, after, 1);
+        auto const diff                                 = diffActor(&expected, after);
         REQUIRE(diff);
         REQUIRE(diff->children.size() == 1);
         CHECK(diff->children[0].component.variables.size() == 1);
         CHECK(diff->own.empty());
     }
+}
+
+TEST_CASE("animation state: a clock that drifts is written again once it strays") {
+    DeltaWriter writer(1000);
+    Model       model;
+    auto        held = [](int tick) {
+        // A state whose time stands still (its clip on a custom clock) while the ticks run.
+        auto actor                         = player(0.0f, "animation.re_of.player.kronos.body.idle", 2.0f, 100 + tick);
+        actor.own.controllers[1].stateTime = 30.0f + static_cast<float>(tick) / TicksPerSecond;
+        actor.children[0].component.controllers[0].stateTime = 2.0f + static_cast<float>(tick) / TicksPerSecond;
+        return actor;
+    };
+    model.apply(writer.next({held(0)}, 0, true), 0);
+    for (int tick = 1; tick <= 20; ++tick) model.apply(writer.next({held(tick)}, tick, false), tick);
+    // Without the rewrites a reader would have run the state on to 3.0 s.
+    CHECK(model.at(20).front().own.controllers[0].stateTime == doctest::Approx(2.0f).epsilon(0.08));
 }
 
 TEST_CASE("animation state: the writer keys every interval and the reader lands between keys") {
@@ -153,8 +189,11 @@ TEST_CASE("animation state: the writer keys every interval and the reader lands 
     feed(writer.next({player(0.0f, "animation.re_of.player.kronos.body.idle", 4.0f, 200)}, 0, true), 0);
     auto const quiet = writer.next({player(0.0f, "animation.re_of.player.kronos.body.idle", 4.05f, 201)}, 1, false);
     CHECK(quiet.empty());
-    // The combo step starts at tick 30; nothing changes for 20 ticks after.
-    feed(writer.next({player(2.0f, "animation.re_of.player.kronos.reap_1", 0.0f, 230)}, 30, false), 30);
+    // The combo step starts at tick 30, the other controllers ran on; nothing changes for 20 ticks after.
+    auto step                         = player(2.0f, "animation.re_of.player.kronos.reap_1", 0.0f, 230);
+    step.own.controllers[1].stateTime = 31.5f;
+    step.children[0].component.controllers[0].stateTime = 3.5f;
+    feed(writer.next({step}, 30, false), 30);
 
     auto const landed = model.at(50);
     REQUIRE(landed.size() == 1);

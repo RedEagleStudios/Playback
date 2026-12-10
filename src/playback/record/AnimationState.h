@@ -105,29 +105,6 @@ private:
     std::optional<uint32_t>  mSerial;
 };
 
-// What changed from `previous` (the actor's state one tick earlier) to `current`; `previous` null means the actor is
-// new and goes in full. Variables whose value changed, controllers that changed state or entered their state again
-// (its time went back), clip sets or clip restarts, children that appeared or changed, and the age when it did not
-// move on by `elapsedTicks`. nullopt when nothing changed.
-[[nodiscard]] std::optional<Actor> diffActor(Actor const* previous, Actor const& current, int elapsedTicks);
-
-// Builds one tick's record from the tracked actors and the state written before, which it then updates.
-class DeltaWriter {
-public:
-    explicit DeltaWriter(int keyframeTicks = DefaultKeyframeTicks) : mKeyframeTicks(keyframeTicks) {}
-
-    // A keyframe when one is due (`forceKeyframe`, the first call, or every keyframeTicks), else the changes since the
-    // last call; empty when nothing changed.
-    [[nodiscard]] Record next(std::vector<Actor> current, int tick, bool forceKeyframe);
-    void                 reset() { mLast.clear(), mLastTick.reset(), mLastKeyframeTick.reset(); }
-
-private:
-    int                                 mKeyframeTicks;
-    std::unordered_map<uint64_t, Actor> mLast;
-    std::optional<int>                  mLastTick;
-    std::optional<int>                  mLastKeyframeTick;
-};
-
 // The replay's view of the recorded state: records applied in order, then read back at any later tick with the
 // controller, clip and age times moved on by the ticks since each was recorded.
 class Model {
@@ -166,6 +143,29 @@ private:
     static Component read(TimedComponent const& from, int tick);
 
     std::unordered_map<uint64_t, TimedActor> mActors;
+};
+
+// What `current` has that differs from `expected`, the state a reader of the records so far reads at this tick;
+// `expected` null means the actor is new and goes in full. Variables whose value differs, controllers in another state
+// or whose state or clip times stray from the expected ones by more than a frame or so (entered again, or a clip with
+// its own clock), clip sets that differ, children that appeared or changed, and an age that is not the expected one.
+// nullopt when nothing differs.
+[[nodiscard]] std::optional<Actor> diffActor(Actor const* expected, Actor const& current);
+
+// Builds one tick's record from the tracked actors against what the records written before read back as.
+class DeltaWriter {
+public:
+    explicit DeltaWriter(int keyframeTicks = DefaultKeyframeTicks) : mKeyframeTicks(keyframeTicks) {}
+
+    // A keyframe when one is due (`forceKeyframe`, the first call, or every keyframeTicks), else the changes since the
+    // last call; empty when nothing changed.
+    [[nodiscard]] Record next(std::vector<Actor> current, int tick, bool forceKeyframe);
+    void                 reset() { mWritten.reset(), mLastKeyframeTick.reset(); }
+
+private:
+    int                mKeyframeTicks;
+    Model              mWritten; // what the records written so far read back as
+    std::optional<int> mLastKeyframeTick;
 };
 
 // How far restoring one actor can go this frame. Variables and the age live on the actor and are set as soon as it
