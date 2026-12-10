@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-mc26.60-re.5] - 2026-12-10
+
+RedEagleStudios fork release, built from `re-main`.
+
 ### Added
 
 - **Command feedback** toggle in the Preview page's HUD section, under **Chat**: turned off, the replay leaves out the chat lines commands produced, as the `sendcommandfeedback` game rule would: the recording player's command output ("Set own game mode to Creative", add-on command replies), `[Name: ...]` copies sent to operators and `/gamemode`'s "Your game mode has been updated". Players' chat, deaths and join messages stay. It applies to the preview and to exports, is on by default, and is kept with the other HUD choices in `editor-layout.json`. Works on existing recordings.
