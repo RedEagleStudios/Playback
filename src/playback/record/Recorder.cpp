@@ -8,6 +8,7 @@
 #include "playback/packet/PacketLifecycle.h"
 #include "playback/record/ChunkMutationBarrier.h"
 #include "playback/record/ControllerTransitions.h"
+#include "playback/runtime/AnimationStateAccess.h"
 #include "playback/runtime/GameAddress.h"
 #include "playback/utils/MapItemId.h"
 #include "playback/utils/PathUtils.h"
@@ -902,6 +903,12 @@ bool Recorder::closeRecording() {
         mWrittenTicks,
         mLocalViewSamples
     );
+    getLogger().debug(
+        "Recorded animation state: {} records, {} bytes over {} ticks",
+        mAnimationRecords,
+        mAnimationBytes,
+        mWrittenTicks
+    );
     return true;
 }
 
@@ -1086,6 +1093,12 @@ void Recorder::resetStateForNewRecording() {
     mDimensionTransitionPending    = false;
     mDimensionTransitionTargetId   = 0;
     mLastEntityMovements.clear();
+    mAnimationWriter.reset();
+    mAnimationEncoder          = {};
+    mAnimationKeyframeDue      = true;
+    mAnimationBytes            = 0;
+    mAnimationRecords          = 0;
+    mAnimationUnnamedVariables = 0;
     discardLocalViewFrames();
     mLocalViewTicks   = 0;
     mLocalViewSamples = 0;
@@ -1178,7 +1191,8 @@ void Recorder::endTick(bool close) {
         if (mHasOpenChunk) {
             // Finish the client tick in the old chunk before snapshotting the state produced by that tick.
             if (!writeLocalPlayerState() || !flushGamePackets() || !writeEntityMovements() || !writeLocalCameraOffset()
-                || !writeLocalViewSamples() || !writeTickBoundary() || !finishCurrentChunk(close)) {
+                || !writeLocalViewSamples() || !writeAnimationState(false) || !writeTickBoundary()
+                || !finishCurrentChunk(close)) {
                 return;
             }
         } else {
@@ -1253,15 +1267,16 @@ void Recorder::endTick(bool close) {
         }
 
         if (!writeLocalPlayerState() || !flushGamePackets() || !writeEntityMovements() || !writeLocalCameraOffset()
-            || !writeLocalViewSamples() || !writeTickBoundary() || !finishCurrentChunk(false) || !writeSnapshot()
-            || !commitChunkSnapshot(elapsed, barrierWait)) {
+            || !writeLocalViewSamples() || !writeAnimationState(false) || !writeTickBoundary()
+            || !finishCurrentChunk(false) || !writeSnapshot() || !commitChunkSnapshot(elapsed, barrierWait)) {
             return;
         }
         return;
     }
 
     if (!writeInitialSnapshotIfNeeded() || !writeLocalPlayerState() || !flushGamePackets() || !writeEntityMovements()
-        || !writeLocalCameraOffset() || !writeLocalViewSamples() || !writeTickBoundary()) {
+        || !writeLocalCameraOffset() || !writeLocalViewSamples() || !writeAnimationState(false)
+        || !writeTickBoundary()) {
         return;
     }
     if (close && !finishCurrentChunk(true)) return;
@@ -2433,6 +2448,8 @@ bool Recorder::writeSnapshot() {
         failRecording(error.value_or("Unable to queue generated snapshot packets"));
         return false;
     }
+    // After the actors and their controller transitions, which the replay applies before restoring this.
+    if (!writeAnimationState(true)) return false;
     if (!mAsyncReplaySaver->submit([](ReplayWriter& writer) { writer.endSnapshot(); })) {
         auto error = mAsyncReplaySaver->getError();
         failRecording(error.value_or("Unable to queue the replay snapshot footer"));
@@ -2782,6 +2799,69 @@ bool Recorder::writeLocalViewSamples() {
     return true;
 }
 
+std::vector<animstate::Actor> Recorder::captureAnimationStates() {
+    // Actors farther than this from the recording player are left out; add-on rigs that matter are in the shot.
+    constexpr float TrackRange = 64.0f;
+
+    auto  client      = ll::service::getClientInstance();
+    auto* localPlayer = client ? client->getLocalPlayer() : nullptr;
+    if (!localPlayer || !mRecordedLocalPlayerRuntimeId) return {};
+    std::vector<animstate::Actor> states;
+
+    runtime::CaptureStats stats;
+    states.push_back(runtime::captureAnimationState(*localPlayer, mRecordedLocalPlayerRuntimeId->rawID, stats));
+    std::unordered_set<uint64_t> withControllers;
+    {
+        std::scoped_lock lock(mControllerTransitionsMutex);
+        for (auto const& [id, _] : mControllerTransitions) withControllers.insert(id);
+    }
+    auto const& origin    = localPlayer->getPosition();
+    auto const  dimension = localPlayer->getDimensionId();
+    for (auto* actor : localPlayer->getLevel().getRuntimeActorList()) {
+        if (!actor || actor == localPlayer || !actor->isAlive() || actor->getDimensionId() != dimension) continue;
+        auto const id = actor->getRuntimeID().rawID;
+        // Players and add-on entities, and any actor an add-on sent animation controllers to.
+        if (!actor->isPlayer() && !withControllers.contains(id) && actor->getTypeName().starts_with("minecraft:")) {
+            continue;
+        }
+        if (actor->getPosition().distanceToSqr(origin) > TrackRange * TrackRange) continue;
+        states.push_back(runtime::captureAnimationState(*actor, id, stats));
+    }
+    if (stats.unnamedVariables > mAnimationUnnamedVariables) {
+        mAnimationUnnamedVariables = stats.unnamedVariables;
+        getLogger().debug(
+            "{} Molang variables have no known name and are left out of the animation state",
+            stats.unnamedVariables
+        );
+    }
+    return states;
+}
+
+bool Recorder::writeAnimationState(bool snapshot) {
+    if (!mAsyncReplaySaver) {
+        failRecording("Replay saver is not initialized while writing the animation state");
+        return false;
+    }
+    auto record = mAnimationWriter.next(captureAnimationStates(), mWrittenTicks, snapshot || mAnimationKeyframeDue);
+    mAnimationKeyframeDue = snapshot;
+    if (record.kind == animstate::RecordKind::Delta && record.empty()) return true;
+
+    auto bytes       = mAnimationEncoder.encode(record);
+    mAnimationBytes += bytes.size();
+    ++mAnimationRecords;
+    if (!mAsyncReplaySaver->submit([bytes = std::move(bytes)](ReplayWriter& writer) {
+            auto& action = ActionAnimationState::getInstance();
+            writer.startAction(action);
+            writer.mStream.writeString(bytes, nullptr, nullptr);
+            writer.finishAction(action);
+        })) {
+        auto error = mAsyncReplaySaver->getError();
+        failRecording(error.value_or("Unable to queue the animation state"));
+        return false;
+    }
+    return true;
+}
+
 bool Recorder::writeLocalPlayerState() {
     auto  clientInstance = ll::service::getClientInstance();
     auto* localPlayer    = clientInstance ? clientInstance->getLocalPlayer() : nullptr;
@@ -2971,7 +3051,7 @@ void Recorder::trackControllerTransitions(Packet const& packet) {
     for (auto const& id : *animate.mRuntimeIds) {
         addControllerTransition(
             mControllerTransitions[id.rawID],
-            ControllerTransition{
+            ControllerTransitionRecord{
                 *animate.mController,
                 *animate.mAnimation,
                 *animate.mNextState,

@@ -15,6 +15,7 @@
 #include "playback/io/ReplayResourcePacks.h"
 #include "playback/keyframe/CameraTimelineRegistry.h"
 #include "playback/packet/PacketLifecycle.h"
+#include "playback/record/ControllerTransitions.h"
 #include "playback/record/Recorder.h"
 #include "playback/runtime/ClientTickHooks.h"
 #include "playback/runtime/GameAddress.h"
@@ -1028,6 +1029,12 @@ bool ReplaySession::start(
 }
 
 void ReplaySession::clearReplayData() {
+    mReplayControllers.clear();
+    mAnimationDecoder.reset();
+    mAnimationModel.reset();
+    mAnimationRestore.reset();
+    mAnimationHeldTick.reset();
+    mAnimationStateWarned = false;
     restoreFollowedPlayerHud();
     restoreObserverSkin();
     mVisualOverrides.restore();
@@ -2706,6 +2713,8 @@ void ReplaySession::finishSeek() {
     mSnapMovementDuringSeek = false;
     mSeekFinishCount.fetch_add(1, std::memory_order_acq_rel);
     settleAfterSeek();
+    // The catch-up rendered nothing, so the controllers ran none of its ticks: they take the recorded state here.
+    requestAnimationRestore();
     // Stand-ins sat out the catch-up; they are placed, dressed and snapped where it landed.
     if (mStandIns) {
         mStandIns->resync = true;
@@ -2799,6 +2808,9 @@ void ReplaySession::updateFrame() {
     mVisualOverrides.apply();
     holdRecordedPlayerMoving();
     resumeSeekAnimationClips();
+    keepReplayControllers();
+    applyAnimationRestore();
+    holdPausedAnimationState();
     // Screen pictures at the frame's instant: the export's exact one, or the preview's between its ticks. A seek or a
     // loading snapshot leaves them as they are until the world settles.
     if (mExportTimelinePhase != ReplayExportTimelinePhase::Inactive) {
@@ -2968,6 +2980,7 @@ void ReplaySession::beginSeek(int targetTick) {
     visuals::setReplaySubject(std::nullopt);
     // The seek rebuilds every actor with what it held at the target tick.
     endPoseClips(true);
+    mAnimationRestore.reset();
 
     // A Stand-in whose placed blocks changed rebuilds the world from before the first of them, so none stays behind.
     auto const standInRewind = mStandIns ? std::exchange(mStandIns->seekRewindFrom, std::nullopt) : std::nullopt;
@@ -3222,6 +3235,7 @@ void ReplaySession::tick() {
             if (mCurrentTick < mExportTargetTick && !advanceReplayTick(false)) {
                 throw std::runtime_error("Replay ended before the continuous export frame target");
             }
+            syncRecordedAges();
             return;
         }
 
@@ -3243,6 +3257,7 @@ void ReplaySession::tick() {
             if (!advanceReplayTick(true)) break;
             if (mCurrentTick != before) markReplayTickAdvanced();
         }
+        syncRecordedAges();
         // The next client tick runs before its replay tick, so freeze it only when that replay tick will not advance.
         bool const settled = !mChunkInjectionPending && !mPendingSnapshotApply && !mPendingReplayDimension;
         levelFreeze.freeze = settled && !exportActive && mPlaybackTickAccumulator + mPlaybackSpeed < 1.0f;
@@ -4156,6 +4171,7 @@ void ReplaySession::applySnapshot(ReplayReader& reader, bool followRecordedPlaye
     mPendingSnapshotLocalPlayer.reset();
     mPendingSnapshotGamePackets.clear();
     mDeferredControllerPackets.clear();
+    mReplayControllers.clear();
     if (!clearRecordedEntities()) {
         mReplayFailed = true;
         return;
@@ -5059,6 +5075,8 @@ bool ReplaySession::tryFinishChunkInjection(std::optional<std::chrono::steady_cl
         mDirectLevelChunkIndices.clear();
         mSnapshotGamePacketPhase = SnapshotGamePacketPhase::StreamingChunks;
         mChunkInjectionPending   = false;
+        // The snapshot's actors and controllers are in; a seek restores where it lands instead.
+        if (mSeekTargetTick < 0) requestAnimationRestore();
         return true;
     }
     if (!mChunkInjectionPlanPrepared) {
@@ -6042,6 +6060,131 @@ void ReplaySession::handleLocalViewSamples(PlaybackBuffer& data) {
     visuals::queueReplayLocalViewSamples(*renderKey, std::move(samples));
 }
 
+void ReplaySession::handleAnimationState(PlaybackBuffer& data) {
+    auto const  bytes = data.getString(data.getWritePointer()).value();
+    std::string error;
+    auto const  record = mAnimationDecoder.decode(bytes, error);
+    if (!record) {
+        // Until the next keyframe the state stays as it was; a seek or a snapshot reads one again.
+        if (!std::exchange(mAnimationStateWarned, true))
+            getLogger().warn("Skipping recorded animation state: {}", error);
+        return;
+    }
+    // The recorder writes a tick's state before the boundary that ends it, so it is the state of the next tick here.
+    mAnimationModel.apply(*record, mCurrentTick + 1);
+}
+
+void ReplaySession::requestAnimationRestore() {
+    mAnimationRestore.reset();
+    if (mAnimationModel.empty()) return;
+    AnimationRestore restore;
+    restore.tick = mCurrentTick;
+    for (auto const& actor : mAnimationModel.at(mCurrentTick)) restore.actors.push_back({actor.runtimeId});
+    restore.total     = static_cast<int>(restore.actors.size());
+    mAnimationRestore = std::move(restore);
+}
+
+void ReplaySession::applyAnimationRestore() {
+    // Frames to wait for an actor, its renderer and its snapshot controllers before restoring what is there.
+    constexpr int MaxAttempts = 120;
+    if (!mAnimationRestore || !mReplayPlayer || isSeekPending() || mPendingSnapshotApply || mChunkInjectionPending) {
+        return;
+    }
+    auto&      restore = *mAnimationRestore;
+    auto&      level   = mReplayPlayer->getLevel();
+    auto const states  = mAnimationModel.at(mCurrentTick);
+    std::erase_if(restore.actors, [&](AnimationRestore::Pending& pending) {
+        auto const state = std::ranges::find(states, pending.runtimeId, &animstate::Actor::runtimeId);
+        if (state == states.end()) return true;
+        ActorRuntimeID const id{pending.runtimeId};
+        auto* const          actor   = level.getRuntimeEntity(id, false);
+        bool const           waiting = std::ranges::any_of(mDeferredControllerPackets, [&](auto const& deferred) {
+            return std::ranges::any_of(deferred.targets, [&](ActorRuntimeID target) { return target == id; });
+        });
+        bool const           ready   = actor && !waiting && runtime::animationStateReady(*actor);
+        auto const           step    = animstate::planRestore(
+            pending.variablesApplied,
+            actor != nullptr,
+            ready,
+            ready ? runtime::presentControllers(*actor, *state) : 0,
+            static_cast<int>(state->own.controllers.size()),
+            pending.attempts++,
+            MaxAttempts
+        );
+        if (step.variables) {
+            runtime::restoreAnimationVariables(*actor, *state, restore.stats);
+            pending.variablesApplied = true;
+        }
+        if (step.controllers) {
+            runtime::restoreAnimationControllers(*actor, *state, restore.stats);
+            ++restore.restoredActors;
+        }
+        return step.done;
+    });
+    if (!restore.actors.empty()) return;
+
+    auto const& stats   = restore.stats;
+    bool const  partial = restore.restoredActors < restore.total || stats.unknownVariables != 0
+                       || stats.missingControllers != 0 || stats.missingStates != 0 || stats.missingClips != 0
+                       || stats.missingChildren != 0;
+    getLogger().log(
+        partial ? ll::io::LogLevel::Info : ll::io::LogLevel::Debug,
+        "Restored the recorded animation state at tick {} (requested at {}): {} of {} actors, {} variables "
+        "({} without an index), {} controllers ({} missing, {} without their state), {} clips ({} missing), "
+        "{} attachables ({} missing)",
+        mCurrentTick,
+        restore.tick,
+        restore.restoredActors,
+        restore.total,
+        stats.variables,
+        stats.unknownVariables,
+        stats.controllers,
+        stats.missingControllers,
+        stats.missingStates,
+        stats.clips,
+        stats.missingClips,
+        stats.children,
+        stats.missingChildren
+    );
+    mAnimationHeldTick = mIsPaused ? std::optional{restore.tick} : std::nullopt;
+    mAnimationRestore.reset();
+}
+
+void ReplaySession::syncRecordedAges() {
+    if (mAnimationModel.empty() || !mReplayPlayer || mAnimationRestore) return;
+    // The client ages an actor once per client tick, also on the ticks the replay holds back for its speed, while the
+    // add-ons time their holds and cooldowns with q.life_time, which counts from that age.
+    auto& level = mReplayPlayer->getLevel();
+    for (auto const& [id, age] : mAnimationModel.agesAt(mCurrentTick)) {
+        if (auto* const actor = level.getRuntimeEntity(ActorRuntimeID{id}, false)) actor->mTickCount = age;
+    }
+}
+
+void ReplaySession::holdPausedAnimationState() {
+    bool const holding = mIsPaused && mExportTimelinePhase == ReplayExportTimelinePhase::Inactive && !isSeekPending()
+                      && !mPendingSnapshotApply && !mChunkInjectionPending && !mAnimationModel.empty();
+    if (!holding) {
+        if (!mIsPaused) mAnimationHeldTick.reset();
+        return;
+    }
+    if (mAnimationRestore) return;
+    // Paused on a tick the state was not restored for (paused while playing, or stepped): restore it first.
+    if (mAnimationHeldTick != mCurrentTick) {
+        requestAnimationRestore();
+        return;
+    }
+    // A paused level still ages its players and runs their controllers, so an attack caught mid-swing would play on
+    // to its rest pose. The recorded state of the shown tick is put back every frame instead.
+    auto& level = mReplayPlayer->getLevel();
+    for (auto const& state : mAnimationModel.at(mCurrentTick)) {
+        auto* const actor = level.getRuntimeEntity(ActorRuntimeID{state.runtimeId}, false);
+        if (!actor || !runtime::animationStateReady(*actor)) continue;
+        runtime::RestoreStats ignored;
+        runtime::restoreAnimationVariables(*actor, state, ignored);
+        runtime::restoreAnimationControllers(*actor, state, ignored);
+    }
+}
+
 
 void ReplaySession::handleMoveEntities(PlaybackBuffer& data) {
 
@@ -6818,6 +6961,8 @@ bool ReplaySession::applyGamePacket(MinecraftPacketIds packetId, std::string_vie
     packet->mHandler->handle(mNetworkHandler->mServerGuid.get(), *mNetworkHandler, packet);
     if (packetId == MinecraftPacketIds::SetActorData) {
         noteRecordedPlayerMoving(static_cast<SetActorDataPacket const&>(*packet));
+    } else if (packetId == MinecraftPacketIds::TriggerAnimation) {
+        noteReplayControllerTransition(static_cast<AnimateEntityPacket const&>(*packet));
     }
 
     if (mReplayPlayer) {
@@ -7173,6 +7318,71 @@ void ReplaySession::flushDeferredControllerPackets() {
             applied,
             mDeferredControllerPackets.size()
         );
+    }
+}
+
+void ReplaySession::noteReplayControllerTransition(AnimateEntityPacket const& packet) {
+    if (packet.mController->empty() || !mReplayPlayer) return;
+    auto& level = mReplayPlayer->getLevel();
+    for (auto const& id : *packet.mRuntimeIds) {
+        auto& kept = mReplayControllers[id.rawID];
+        record::addControllerTransition(
+            kept.transitions,
+            record::ControllerTransitionRecord{
+                *packet.mController,
+                *packet.mAnimation,
+                *packet.mNextState,
+                *packet.mStopExpression,
+                packet.mStopExpressionVersion,
+                packet.mBlendOutTime
+            }
+        );
+        if (auto* const actor = level.getRuntimeEntity(id, false)) {
+            kept.component = &actor->getAnimationComponent();
+            kept.lost      = false;
+        }
+    }
+}
+
+void ReplaySession::keepReplayControllers() {
+    if (mReplayControllers.empty() || !mReplayPlayer || !mNetworkHandler) return;
+    auto& level = mReplayPlayer->getLevel();
+    for (auto& [rawId, kept] : mReplayControllers) {
+        auto* const actor = level.getRuntimeEntity(ActorRuntimeID{rawId}, false);
+        if (!actor || kept.transitions.empty()) continue;
+        auto const& component = actor->getAnimationComponent();
+        // The client builds a new animation component for an actor when its look changes (a skin that finishes
+        // loading after a seek, among others), and the new one has none of the controllers the packets built.
+        if (&component != kept.component || !component.mAnimationComponentInitialized) kept.lost = true;
+        if (!kept.lost || !component.mAnimationComponentInitialized) continue;
+        bool const waiting = std::ranges::any_of(mDeferredControllerPackets, [rawId](auto const& deferred) {
+            return std::ranges::any_of(deferred.targets, [rawId](ActorRuntimeID id) { return id.rawID == rawId; });
+        });
+        if (waiting) continue;
+        kept.component = &component;
+        kept.lost      = false;
+        for (auto const& transition : kept.transitions) {
+            auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::TriggerAnimation);
+            if (!packet || !packet->mHandler) break;
+            auto& animate                  = static_cast<AnimateEntityPacket&>(*packet);
+            animate.mRuntimeIds            = std::vector{ActorRuntimeID{rawId}};
+            animate.mAnimation             = transition.state;
+            animate.mNextState             = transition.nextState;
+            animate.mStopExpression        = transition.stopExpression;
+            animate.mStopExpressionVersion = transition.stopExpressionVersion;
+            animate.mController            = transition.controller;
+            animate.mBlendOutTime          = transition.blendOutTime;
+            mInjectingPacket.store(packet.get(), std::memory_order_release);
+            InjectionReset reset{mInjectingPacket};
+            packet->mHandler->handle(mNetworkHandler->mServerGuid.get(), *mNetworkHandler, packet);
+        }
+        getLogger().debug(
+            "Sent {} animation controller transitions to {} again: its animation component was rebuilt",
+            kept.transitions.size(),
+            actor->getTypeName()
+        );
+        // The rebuilt controllers start from their first state, the variables are the component's own again.
+        if (!mAnimationModel.empty() && !mAnimationRestore) requestAnimationRestore();
     }
 }
 
