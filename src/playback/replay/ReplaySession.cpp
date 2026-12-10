@@ -6116,6 +6116,11 @@ void ReplaySession::applyAnimationRestore() {
             pending.variablesApplied = true;
         }
         if (step.controllers) {
+            // Ticks may have run since the variables went in; the controllers take the variables of their own tick.
+            if (!step.variables) {
+                runtime::RestoreStats counted;
+                runtime::restoreAnimationVariables(*actor, *state, counted);
+            }
             runtime::restoreAnimationControllers(*actor, *state, restore.stats);
             ++restore.restoredActors;
         }
@@ -7337,10 +7342,13 @@ void ReplaySession::noteReplayControllerTransition(AnimateEntityPacket const& pa
                 packet.mBlendOutTime
             }
         );
-        if (auto* const actor = level.getRuntimeEntity(id, false)) {
-            kept.component = &actor->getAnimationComponent();
-            kept.lost      = false;
-        }
+        auto* const actor = level.getRuntimeEntity(id, false);
+        if (!actor) continue;
+        // A packet landing on a replaced component does not bring back the controllers the old one had; only
+        // keepReplayControllers' resend of every kept transition clears the loss.
+        auto const* component = &actor->getAnimationComponent();
+        if (!kept.component) kept.component = component;
+        else if (component != kept.component) kept.lost = true;
     }
 }
 

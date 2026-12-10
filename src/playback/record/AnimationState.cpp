@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <stdexcept>
@@ -10,8 +11,9 @@ namespace playback::animstate {
 
 namespace {
 
-// Times that went back by more than this restarted; float noise and frame rounding stay below it.
-constexpr float RestartTolerance = 1e-4f;
+// Seconds a recorded time may stray from the one the reader extrapolates (time recorded plus ticks since) before it is
+// written again: frame timing moves a tick's times by a frame or so; a restart or another clock rate moves them more.
+constexpr float ClockTolerance = 0.1f;
 // Bounds a malformed count before it reserves memory.
 constexpr uint64_t MaxCount = 1u << 20;
 
@@ -89,34 +91,38 @@ private:
 
 bool sameBits(float a, float b) { return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b); }
 
-bool restarted(std::vector<Clip> const& previous, std::vector<Clip> const& current) {
-    if (previous.size() != current.size()) return true;
-    for (size_t i = 0; i < current.size(); ++i) {
-        if (previous[i].name != current[i].name || current[i].time < previous[i].time - RestartTolerance) return true;
+bool offClock(float expected, float actual) { return std::abs(actual - expected) > ClockTolerance; }
+
+// Whether a clip list moved off the clock the reader runs it on: a clip came or went, restarted, or its time runs at
+// another rate (a custom anim_time_update), so extrapolating from the last written time would be wrong.
+bool clipsOffClock(std::vector<Clip> const& expected, std::vector<Clip> const& actual) {
+    if (expected.size() != actual.size()) return true;
+    for (size_t i = 0; i < actual.size(); ++i) {
+        if (expected[i].name != actual[i].name || offClock(expected[i].time, actual[i].time)) return true;
     }
     return false;
 }
 
-Component diffComponent(Component const& previous, Component const& current) {
+Component diffComponent(Component const& expected, Component const& current) {
     Component out;
-    auto      before = previous.variables.begin();
+    auto      before = expected.variables.begin();
     for (auto const& [name, value] : current.variables) {
-        while (before != previous.variables.end() && before->first < name) ++before;
-        bool const known = before != previous.variables.end() && before->first == name;
+        while (before != expected.variables.end() && before->first < name) ++before;
+        bool const known = before != expected.variables.end() && before->first == name;
         if (!known || !sameBits(before->second, value)) out.variables.emplace_back(name, value);
     }
     for (auto const& controller : current.controllers) {
-        auto const old = std::ranges::find_if(previous.controllers, [&](Controller const& each) {
+        auto const old = std::ranges::find_if(expected.controllers, [&](Controller const& each) {
             return each.name == controller.name && each.occurrence == controller.occurrence;
         });
-        if (old == previous.controllers.end() || old->state != controller.state
-            || controller.stateTime < old->stateTime - RestartTolerance || restarted(old->clips, controller.clips)) {
+        if (old == expected.controllers.end() || old->state != controller.state
+            || offClock(old->stateTime, controller.stateTime) || clipsOffClock(old->clips, controller.clips)) {
             out.controllers.push_back(controller);
         }
     }
     for (auto const& clip : current.clips) {
-        auto const old = std::ranges::find(previous.clips, clip.name, &Clip::name);
-        if (old == previous.clips.end() || clip.time < old->time - RestartTolerance) out.clips.push_back(clip);
+        auto const old = std::ranges::find(expected.clips, clip.name, &Clip::name);
+        if (old == expected.clips.end() || offClock(old->time, clip.time)) out.clips.push_back(clip);
     }
     return out;
 }
@@ -266,20 +272,20 @@ std::optional<Record> Decoder::decode(std::string_view data, std::string& error)
     }
 }
 
-std::optional<Actor> diffActor(Actor const* previous, Actor const& current, int elapsedTicks) {
-    if (!previous) return current;
+std::optional<Actor> diffActor(Actor const* expected, Actor const& current) {
+    if (!expected) return current;
     Actor out;
     out.runtimeId = current.runtimeId;
     bool changed  = false;
-    if (current.tickCount && (!previous->tickCount || *current.tickCount != *previous->tickCount + elapsedTicks)) {
+    if (current.tickCount && current.tickCount != expected->tickCount) {
         out.tickCount = current.tickCount;
         changed       = true;
     }
-    out.own  = diffComponent(previous->own, current.own);
+    out.own  = diffComponent(expected->own, current.own);
     changed |= !out.own.empty();
     for (auto const& child : current.children) {
-        auto const old = std::ranges::find(previous->children, child.index, &Child::index);
-        if (old == previous->children.end()) {
+        auto const old = std::ranges::find(expected->children, child.index, &Child::index);
+        if (old == expected->children.end()) {
             out.children.push_back(child);
             continue;
         }
@@ -297,25 +303,25 @@ Record DeltaWriter::next(std::vector<Actor> current, int tick, bool forceKeyfram
     bool const keyframe = forceKeyframe || !mLastKeyframeTick || tick - *mLastKeyframeTick >= mKeyframeTicks;
     if (keyframe) {
         record.kind       = RecordKind::Keyframe;
-        record.actors     = current;
+        record.actors     = std::move(current);
         mLastKeyframeTick = tick;
     } else {
-        record.kind       = RecordKind::Delta;
-        int const elapsed = mLastTick ? tick - *mLastTick : 1;
+        // Against what a reader of the records so far reads at this tick, so a time that drifts from its extrapolation
+        // is written again once it strays, not only when it restarts.
+        record.kind         = RecordKind::Delta;
+        auto const expected = mWritten.at(tick);
         for (auto const& actor : current) {
-            auto const old = mLast.find(actor.runtimeId);
-            if (auto diff = diffActor(old == mLast.end() ? nullptr : &old->second, actor, elapsed)) {
-                record.actors.push_back(std::move(*diff));
+            auto const old   = std::ranges::lower_bound(expected, actor.runtimeId, {}, &Actor::runtimeId);
+            bool const known = old != expected.end() && old->runtimeId == actor.runtimeId;
+            if (auto diff = diffActor(known ? &*old : nullptr, actor)) record.actors.push_back(std::move(*diff));
+        }
+        for (auto const& actor : expected) {
+            if (!std::ranges::binary_search(current, actor.runtimeId, {}, &Actor::runtimeId)) {
+                record.removed.push_back(actor.runtimeId);
             }
         }
-        for (auto const& [id, _] : mLast) {
-            if (!std::ranges::binary_search(current, id, {}, &Actor::runtimeId)) record.removed.push_back(id);
-        }
-        std::ranges::sort(record.removed);
     }
-    mLast.clear();
-    for (auto& actor : current) mLast.emplace(actor.runtimeId, std::move(actor));
-    mLastTick = tick;
+    mWritten.apply(record, tick);
     return record;
 }
 
