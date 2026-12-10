@@ -178,4 +178,17 @@ public:
     }
 };
 
+// Client-side animation state of the recorded actors (Molang variables, controller states, clip times), one encoded
+// playback::animstate record: a keyframe in each snapshot and every few seconds, the changes of a tick in between.
+struct ActionAnimationState : Action {
+    ActionAnimationState() : Action("animation_state") {}
+    void handle(replay::ReplaySession& replaySession, PlaybackBuffer& data) override;
+
+public:
+    [[nodiscard]] static ActionAnimationState& getInstance() {
+        static ActionAnimationState instance;
+        return instance;
+    }
+};
+
 } // namespace playback::action

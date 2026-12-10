@@ -43,6 +43,10 @@ void ActionLocalViewSamples::handle(replay::ReplaySession& session, PlaybackBuff
     session.handleLocalViewSamples(data);
 }
 
+void ActionAnimationState::handle(replay::ReplaySession& session, PlaybackBuffer& data) {
+    session.handleAnimationState(data);
+}
+
 // Read only by the load-time scan (ReplayReader::readCommandCameraSamples); playback skips it.
 void ActionCommandCamera::handle(replay::ReplaySession&, PlaybackBuffer& data) { (void)read(data); }
 

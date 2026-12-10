@@ -5,6 +5,7 @@
 #include "playback/record/Recorder.h"
 #include "playback/replay/ClientVisualOverrides.h"
 #include "playback/replay/MediaDecoder.h"
+#include "playback/runtime/AnimationStateAccess.h"
 #include "playback/state/editing/models/OverlayItem.h"
 #include "playback/state/editing/models/PoseClip.h"
 #include "playback/visuals/ReplayEntityInterpolator.h"
@@ -38,6 +39,7 @@ class LevelChunk;
 class LevelChunkPacket;
 class Actor;
 class AnimateEntityPacket;
+class AnimationComponent;
 class SetActorDataPacket;
 class LegacyClientNetworkHandler;
 class MinecraftScreenModel;
@@ -405,6 +407,35 @@ private:
     };
     std::unordered_map<uint64_t, SeekAnimationClip>             mSeekAnimationClips;
     std::vector<SeekAnimationClip>                              mPendingAnimationClips;
+    // The recorded animation state (AnimationState.h) as read so far, and the restore of it a snapshot or a seek
+    // landing asked for: per actor, the variables go as soon as it exists, its controllers once the renderer built
+    // them.
+    animstate::Decoder mAnimationDecoder;
+    animstate::Model   mAnimationModel;
+    bool               mAnimationStateWarned{};
+    struct AnimationRestore {
+        struct Pending {
+            uint64_t runtimeId{};
+            bool     variablesApplied{};
+            int      attempts{};
+        };
+        std::vector<Pending>  actors;
+        int                   tick{};
+        int                   total{};
+        runtime::RestoreStats stats;
+        int                   restoredActors{};
+    };
+    std::optional<AnimationRestore> mAnimationRestore;
+    // The paused tick whose recorded state holdPausedAnimationState keeps putting back.
+    std::optional<int> mAnimationHeldTick;
+    // The controller transitions each replay actor was sent, deduplicated as the recorder keeps them, and the animation
+    // component they built: when the client replaces that component, they are sent again.
+    struct ReplayControllers {
+        std::vector<record::ControllerTransitionRecord> transitions;
+        AnimationComponent const*                       component{};
+        bool                                            lost{};
+    };
+    std::unordered_map<uint64_t, ReplayControllers> mReplayControllers;
     // Controller transitions (/playanimation with a controller) for an actor whose animation component is not
     // initialized yet: the client drops them, so they wait here, in order, and go in together once it is.
     struct DeferredControllerPacket {
@@ -679,6 +710,14 @@ private:
     void restartSeekAnimationClip(SeekAnimationClip const& clip);
     // Moves the clips a seek's catch-up started on to the time they had played by the recording, once they exist.
     void resumeSeekAnimationClips();
+    // Restores the recorded animation state at the current tick, after a snapshot or a seek landing.
+    void requestAnimationRestore();
+    void applyAnimationRestore();
+    void holdPausedAnimationState();
+    // Keeps each recorded actor's age on the recording's, tick by tick.
+    void syncRecordedAges();
+    void noteReplayControllerTransition(AnimateEntityPacket const& packet);
+    void keepReplayControllers();
     // Keeps the recorded Moving flag on the recording player: the live client raised it only while the player walked
     // on input, so add-on animations that read q.is_moving went to recover and idle poses after a dash or a slide.
     void noteRecordedPlayerMoving(SetActorDataPacket const& data);
@@ -1117,6 +1156,7 @@ public:
     void handleMoveEntities(PlaybackBuffer& data);
     void handleLocalCameraOffset(PlaybackBuffer& data);
     void handleLocalViewSamples(PlaybackBuffer& data);
+    void handleAnimationState(PlaybackBuffer& data);
 
 private:
     ReplaySession();

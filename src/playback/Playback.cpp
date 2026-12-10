@@ -16,6 +16,7 @@
 #include "playback/record/ChunkMutationBarrier.h"
 #include "playback/record/Recorder.h"
 #include "playback/replay/ReplaySession.h"
+#include "playback/runtime/AnimationStateAccess.h"
 #include "playback/runtime/ClientTickHooks.h"
 #include "playback/runtime/command/Command.h"
 #include "playback/screen/MainMenuHooks.h"
@@ -93,6 +94,7 @@ void Playback::registerActions() {
     registry.registerAction(std::make_unique<action::ActionLocalCameraOffset>());
     registry.registerAction(std::make_unique<action::ActionLocalViewSamples>());
     registry.registerAction(std::make_unique<action::ActionCommandCamera>());
+    registry.registerAction(std::make_unique<action::ActionAnimationState>());
 }
 
 bool Playback::hook() {
@@ -135,6 +137,11 @@ bool Playback::hook() {
     screen::hookRecordControls(true);
     visuals::hookReplayHudVisibility(true);
     visuals::hookReplayNameTags(true);
+    if (!runtime::hookMolangVariableNames(true)) {
+        getSelf().getLogger().warn(
+            "Unable to install the Molang variable name hook; recordings will not keep add-on animation variables"
+        );
+    }
 
     getEventListeners().emplace(
         ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([this](auto&&) {
@@ -244,6 +251,7 @@ bool Playback::unhook() {
     }
     visuals::hookReplayHudVisibility(false);
     visuals::hookReplayNameTags(false);
+    (void)runtime::hookMolangVariableNames(false);
     screen::hookRecordControls(false);
     screen::hookMainMenu(false);
     getEventListeners().clear();

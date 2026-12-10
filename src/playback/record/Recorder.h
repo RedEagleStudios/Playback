@@ -3,6 +3,7 @@
 #include "playback/io/AsyncReplaySaver.h"
 #include "playback/io/ReplayResourcePacks.h"
 #include "playback/packet/PlaybackSetEquipmentPacket.h"
+#include "playback/record/AnimationState.h"
 #include "playback/utils/container/LinkedHashMap.h"
 #include "playback/visuals/ReplayThumbnail.h"
 
@@ -53,6 +54,16 @@ namespace playback::record {
 // IDs every recording stores the local player under.
 inline constexpr uint64_t RecordedPlayerRuntimeIdValue = uint64_t{1} << 62;
 inline constexpr int64_t  RecordedPlayerUniqueIdValue  = std::numeric_limits<int64_t>::max() - 1024;
+
+// One /playanimation an actor received that adds to an animation controller (addControllerTransition keeps a list).
+struct ControllerTransitionRecord {
+    std::string   controller;
+    std::string   state;
+    std::string   nextState;
+    std::string   stopExpression;
+    MolangVersion stopExpressionVersion{};
+    float         blendOutTime{};
+};
 
 using playback::io::AsyncReplaySaver;
 using playback::io::PlaybackBuffer;
@@ -285,16 +296,18 @@ private:
     // Transitions that /playanimation added to client-built animation controllers, per actor runtime ID, in the order
     // the client received them. Add-ons build such a controller once and then drive it through Molang variables, so a
     // recording started after the build needs the transitions in its snapshot. Tracked while idle too.
-    struct ControllerTransition {
-        std::string   controller;
-        std::string   state;
-        std::string   nextState;
-        std::string   stopExpression;
-        MolangVersion stopExpressionVersion{};
-        float         blendOutTime{};
-    };
-    std::mutex                                                      mControllerTransitionsMutex;
-    std::unordered_map<uint64_t, std::vector<ControllerTransition>> mControllerTransitions;
+    std::mutex                                                            mControllerTransitionsMutex;
+    std::unordered_map<uint64_t, std::vector<ControllerTransitionRecord>> mControllerTransitions;
+
+    // Animation state of the recording player, other players and add-on actors (AnimationState.h): a keyframe in each
+    // snapshot and every DefaultKeyframeTicks, what changed in the ticks between. The first tick after a snapshot is a
+    // keyframe too, for a reader that enters the chunk without its snapshot.
+    animstate::DeltaWriter mAnimationWriter;
+    animstate::Encoder     mAnimationEncoder;
+    bool                   mAnimationKeyframeDue{true};
+    uint64_t               mAnimationBytes{};
+    int                    mAnimationRecords{};
+    int                    mAnimationUnnamedVariables{};
 
     std::optional<DimensionType>        mRecordingDimension;
     std::string                         mSnapshotFailure;
@@ -405,6 +418,9 @@ private:
     [[nodiscard]] bool writeLocalViewSamples();
     // Ticks passed without writing the view, so the buffered frames no longer belong to the next tick.
     void discardLocalViewFrames();
+    // The tracked actors' animation state: in full in a snapshot (`snapshot`), else what changed this tick.
+    [[nodiscard]] bool                          writeAnimationState(bool snapshot);
+    [[nodiscard]] std::vector<animstate::Actor> captureAnimationStates();
 
     [[nodiscard]] bool writeLocalPlayerState();
 
