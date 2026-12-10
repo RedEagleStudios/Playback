@@ -2719,6 +2719,15 @@ void ReplaySession::finishSeek() {
 
 namespace {
 
+// The first actor flags word (ActorDataIDs::Reserved0) in a set of actor data items, if they carry it.
+std::optional<int64> actorFlagsWord(std::vector<std::unique_ptr<DataItem>> const& items) {
+    for (auto const& item : items) {
+        if (!item || item->getId() != static_cast<DataItem::ID>(ActorDataIDs::Reserved0)) continue;
+        if (auto const value = item->getData<int64>()) return *value;
+    }
+    return std::nullopt;
+}
+
 // The skeletal clip named rawName anywhere under player: clips started by /playanimation or a script run in the
 // controller the packet names, under their full animation ID, not under the client entity's friendly names.
 ActorSkeletalAnimationPlayer* findSkeletalClip(ActorAnimationPlayer& player, HashedString const& rawName, int depth) {
@@ -2770,16 +2779,11 @@ void ReplaySession::noteRecordedPlayerMoving(SetActorDataPacket const& data) {
     // The recorder writes its player's whole actor data, name included, whenever the client's copy changes. The
     // server's own updates for that player carry only what changed on the server, where Moving follows any motion;
     // the client kept its input-driven flag over them.
-    std::optional<int64> flags;
-    bool                 wholeCopy = false;
-    for (auto const& item : *data.mPackedItems) {
-        if (!item) continue;
-        if (item->getId() == static_cast<DataItem::ID>(ActorDataIDs::Name)) wholeCopy = true;
-        if (item->getId() == static_cast<DataItem::ID>(ActorDataIDs::Reserved0)) {
-            if (auto const value = item->getData<int64>()) flags = *value;
-        }
-    }
-    if (wholeCopy && flags) mRecordedPlayerMoving = movingFlag(*flags);
+    bool const wholeCopy = std::ranges::any_of(*data.mPackedItems, [](auto const& item) {
+        return item && item->getId() == static_cast<DataItem::ID>(ActorDataIDs::Name);
+    });
+    if (!wholeCopy) return;
+    if (auto const flags = actorFlagsWord(*data.mPackedItems)) mRecordedPlayerMoving = movingFlag(*flags);
 }
 
 void ReplaySession::holdRecordedPlayerMoving() {
@@ -6896,6 +6900,9 @@ bool ReplaySession::applyGamePacket(MinecraftPacketIds packetId, std::string_vie
         if (recordedLocalPlayer) {
             mRecordedLocalPlayerId = entityId;
             visuals::setReplayRecorderNameTagActor(entityId.rawID);
+            // A snapshot recreates the player with the client's actor data; a flag from a later tick must not stay.
+            auto const flags      = actorFlagsWord(*addPlayer.mUnpack->mData);
+            mRecordedPlayerMoving = flags ? std::optional<bool>{movingFlag(*flags)} : std::nullopt;
         }
         std::string uuid = addPlayer.mUuid->asString();
         std::string name = *addPlayer.mName;
