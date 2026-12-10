@@ -9,6 +9,7 @@
 #include "playback/integration/ArkeBridge.h"
 #include "playback/integration/FlatShaderPack.h"
 #include "playback/replay/ReplaySession.h"
+#include "playback/visuals/ReplayNameTagHooks.h"
 
 #include "imgui.h"
 #include "nlohmann/json.hpp"
@@ -53,6 +54,9 @@ constexpr std::array<HudPreferenceKey, visuals::HudElementCount> kHudPreferenceK
      {visuals::HudElement::CommandFeedback, "commandFeedback"},
      }
 };
+
+// Not a HUD element, but kept with those choices: what the replay shows over the world.
+constexpr char const* kRecorderNameTagKey = "recorderNameTag";
 
 } // namespace
 
@@ -101,6 +105,13 @@ bool ReplayEditor::isHudElementShown(visuals::HudElement element) const { return
 
 void ReplayEditor::setHudElementShown(visuals::HudElement element, bool shown) {
     visuals::setHudElementShown(element, shown);
+    saveLayoutPreferences();
+}
+
+bool ReplayEditor::isRecorderNameTagShown() const { return visuals::isRecorderNameTagShown(); }
+
+void ReplayEditor::setRecorderNameTagShown(bool shown) {
+    visuals::setRecorderNameTagShown(shown);
     saveLayoutPreferences();
 }
 
@@ -261,6 +272,9 @@ void ReplayEditor::loadLayoutPreferences() {
                         readBool(*hud, entry.key, visuals::isHudElementShown(entry.element))
                     );
                 }
+                visuals::setRecorderNameTagShown(
+                    readBool(*hud, kRecorderNameTagKey, visuals::isRecorderNameTagShown())
+                );
             }
             auto const previewAudio = config.find("previewAudio");
             if (previewAudio != config.end() && previewAudio->is_object()) {
@@ -311,6 +325,7 @@ void ReplayEditor::saveLayoutPreferences() const {
 
     nlohmann::ordered_json hud = nlohmann::ordered_json::object();
     for (auto const& entry : kHudPreferenceKeys) hud[entry.key] = visuals::isHudElementShown(entry.element);
+    hud[kRecorderNameTagKey] = visuals::isRecorderNameTagShown();
     nlohmann::ordered_json previewAudio{
         {"muted",             audio::preview::isMuted()            },
         {"volume",            audio::preview::volume()             },

@@ -853,6 +853,8 @@
                 "hudActionBar": "动作栏",
                 "hudHotbar": "快捷栏",
                 "hudHotbarHint": "仅在镜头跟随录制玩家时显示。",
+                "recorderNameTag": "录制玩家的名称标签",
+                "recorderNameTagHint": "录制者头顶的名字。默认关闭，与游戏中一致：玩家看不到自己的名字。其他玩家的名字照常显示。",
                 "hudHint": "对预览和导出的视频都生效。",
                 "previewAudio": "音频",
                 "previewMute": "静音",

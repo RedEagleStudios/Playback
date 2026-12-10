@@ -2,6 +2,7 @@
 
 #include "BlockStateCondition.h"
 #include "CommandFeedback.h"
+#include "RecordedPlayerView.h"
 #include "ScreenMedia.h"
 #include "SnapshotPacketOrder.h"
 #include "StandIns.h"
@@ -22,6 +23,7 @@
 #include "playback/visuals/ReplayFirstPersonHandHooks.h"
 #include "playback/visuals/ReplayHudHooks.h"
 #include "playback/visuals/ReplayHudVisibility.h"
+#include "playback/visuals/ReplayNameTagHooks.h"
 #include "playback/visuals/ReplaySubjectHideHooks.h"
 
 #include "ll/api/i18n/I18n.h"
@@ -128,6 +130,7 @@
 #include "mc/world/ContainerID.h"
 #include "mc/world/actor/Actor.h"
 #include "mc/world/actor/ActorCategory.h"
+#include "mc/world/actor/ActorDataIDs.h"
 #include "mc/world/actor/ActorFlags.h"
 #include "mc/world/actor/BuiltInActorComponents.h"
 #include "mc/world/actor/DataItem.h"
@@ -145,6 +148,7 @@
 #include "mc/world/actor/player/PlayerListEntry.h"
 #include "mc/world/actor/player/SerializedSkinImpl.h"
 #include "mc/world/actor/player/SerializedSkinRef.h"
+#include "mc/world/actor/provider/SynchedActorDataAccess.h"
 #include "mc/world/actor/state/PropertyComponent.h"
 #include "mc/world/actor/state/PropertyGroup.h"
 #include "mc/world/actor/state/PropertySyncData.h"
@@ -1154,6 +1158,8 @@ void ReplaySession::clearReplayData() {
     mAnimationSetupTicks = 0;
     mRiderSeats.clear();
     mRecordedLocalPlayerId.reset();
+    mRecordedPlayerMoving.reset();
+    visuals::setReplayRecorderNameTagActor(std::nullopt);
     gReplayHandBobTick.clear();
     gReplayHotbars.clear();
     clearReplayPlayers(true);
@@ -2759,10 +2765,35 @@ ActorSkeletalAnimationPlayer* findSkeletalClip(AnimationComponent& component, st
 
 } // namespace
 
+void ReplaySession::noteRecordedPlayerMoving(SetActorDataPacket const& data) {
+    if (data.mId->rawID != record::RecordedPlayerRuntimeIdValue) return;
+    // The recorder writes its player's whole actor data, name included, whenever the client's copy changes. The
+    // server's own updates for that player carry only what changed on the server, where Moving follows any motion;
+    // the client kept its input-driven flag over them.
+    std::optional<int64> flags;
+    bool                 wholeCopy = false;
+    for (auto const& item : *data.mPackedItems) {
+        if (!item) continue;
+        if (item->getId() == static_cast<DataItem::ID>(ActorDataIDs::Name)) wholeCopy = true;
+        if (item->getId() == static_cast<DataItem::ID>(ActorDataIDs::Reserved0)) {
+            if (auto const value = item->getData<int64>()) flags = *value;
+        }
+    }
+    if (wholeCopy && flags) mRecordedPlayerMoving = movingFlag(*flags);
+}
+
+void ReplaySession::holdRecordedPlayerMoving() {
+    if (!mRecordedPlayerMoving || !mRecordedLocalPlayerId || !mReplayPlayer) return;
+    auto* const actor = mReplayPlayer->getLevel().fetchEntity(*mRecordedLocalPlayerId, false);
+    if (!actor || actor->getStatusFlag(ActorFlags::Moving) == *mRecordedPlayerMoving) return;
+    SynchedActorDataAccess::setActorFlag(actor->getEntityContext(), ActorFlags::Moving, *mRecordedPlayerMoving);
+}
+
 void ReplaySession::updateFrame() {
     if (!mActive || !mReplayWorldJoined || !mNetworkHandler || !mReplayPlayer) return;
     applyFlatPreview();
     mVisualOverrides.apply();
+    holdRecordedPlayerMoving();
     resumeSeekAnimationClips();
     // Screen pictures at the frame's instant: the export's exact one, or the preview's between its ticks. A seek or a
     // loading snapshot leaves them as they are until the world settles.
@@ -3400,6 +3431,8 @@ bool ReplaySession::init(std::filesystem::path filePath) {
     mAnimationSetupTicks = 0;
     mRiderSeats.clear();
     mRecordedLocalPlayerId.reset();
+    mRecordedPlayerMoving.reset();
+    visuals::setReplayRecorderNameTagActor(std::nullopt);
     gReplayHandBobTick.clear();
     gReplayHotbars.clear();
     clearReplayPlayers(true);
@@ -4552,6 +4585,8 @@ void ReplaySession::resetDimensionScopedReplayState() {
     gReplayHotbars.clear();
     clearReplayPlayers(false);
     mRecordedLocalPlayerId.reset();
+    mRecordedPlayerMoving.reset();
+    visuals::setReplayRecorderNameTagActor(std::nullopt);
     visuals::setReplaySubject(std::nullopt);
     mEntityRenderKeys.clear();
     visuals::clearReplayEntityPoses();
@@ -5413,6 +5448,7 @@ void ReplaySession::handleNextTick() {
             bobTick = mCurrentTick;
         }
     }
+    holdRecordedPlayerMoving();
     visuals::commitReplayEntityPoses(static_cast<int64_t>(mCurrentTick) + 1);
     mCurrentTick += 1;
     integration::pushReplayClock(mCurrentTick, false);
@@ -6776,6 +6812,9 @@ bool ReplaySession::applyGamePacket(MinecraftPacketIds packetId, std::string_vie
     }
 
     packet->mHandler->handle(mNetworkHandler->mServerGuid.get(), *mNetworkHandler, packet);
+    if (packetId == MinecraftPacketIds::SetActorData) {
+        noteRecordedPlayerMoving(static_cast<SetActorDataPacket const&>(*packet));
+    }
 
     if (mReplayPlayer) {
         if (packetId == MinecraftPacketIds::AddActor) {
@@ -6854,7 +6893,10 @@ bool ReplaySession::applyGamePacket(MinecraftPacketIds packetId, std::string_vie
 
     if (packetId == MinecraftPacketIds::AddPlayer && mReplayPlayer) {
         auto const& addPlayer = static_cast<AddPlayerPacket const&>(*packet);
-        if (recordedLocalPlayer) mRecordedLocalPlayerId = entityId;
+        if (recordedLocalPlayer) {
+            mRecordedLocalPlayerId = entityId;
+            visuals::setReplayRecorderNameTagActor(entityId.rawID);
+        }
         std::string uuid = addPlayer.mUuid->asString();
         std::string name = *addPlayer.mName;
         if (*addPlayer.mUuid != mce::UUID{}) {

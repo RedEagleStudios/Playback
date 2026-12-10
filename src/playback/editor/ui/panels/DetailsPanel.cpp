@@ -1128,6 +1128,16 @@ void DetailsPanel::drawPreviewPage(PanelContext const& ctx) {
             }
             ImGui::PopID();
         }
+        bool recorderNameTag = ctx.commands.isRecorderNameTagShown();
+        if (widgets::toggleRow(
+                "##set-recorder-name-tag",
+                ICON_USER,
+                "playback.refactorEditor.inspector.recorderNameTag"_tr().c_str(),
+                &recorderNameTag,
+                "playback.refactorEditor.inspector.recorderNameTagHint"_tr().c_str()
+            )) {
+            ctx.commands.setRecorderNameTagShown(recorderNameTag);
+        }
         hint("playback.refactorEditor.inspector.hudHint"_tr());
         property::endSection();
     }

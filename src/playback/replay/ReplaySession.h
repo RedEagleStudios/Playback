@@ -38,6 +38,7 @@ class LevelChunk;
 class LevelChunkPacket;
 class Actor;
 class AnimateEntityPacket;
+class SetActorDataPacket;
 class LegacyClientNetworkHandler;
 class MinecraftScreenModel;
 class Packet;
@@ -413,6 +414,9 @@ private:
     std::deque<DeferredControllerPacket> mDeferredControllerPackets;
     bool                                 mApplyingDeferredControllers{};
     std::optional<ActorUniqueID>                                mRecordedLocalPlayerId;
+    // The Moving flag the recording player's own client set, from its recorded actor data. The replay client raises
+    // it for any recorded motion of a remote player, which q.is_moving reads; see holdRecordedPlayerMoving.
+    std::optional<bool> mRecordedPlayerMoving;
     struct ReplayPlayerRecord {
         ActorUniqueID id;
         std::string   name;
@@ -675,6 +679,10 @@ private:
     void restartSeekAnimationClip(SeekAnimationClip const& clip);
     // Moves the clips a seek's catch-up started on to the time they had played by the recording, once they exist.
     void resumeSeekAnimationClips();
+    // Keeps the recorded Moving flag on the recording player: the live client raised it only while the player walked
+    // on input, so add-on animations that read q.is_moving went to recover and idle poses after a dash or a slide.
+    void noteRecordedPlayerMoving(SetActorDataPacket const& data);
+    void holdRecordedPlayerMoving();
 
     [[nodiscard]] bool hasPendingReplayReaderBoundary() const;
 

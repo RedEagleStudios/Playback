@@ -853,6 +853,8 @@
                 "hudActionBar": "Action bar",
                 "hudHotbar": "Hotbar",
                 "hudHotbarHint": "Shown only while the camera follows a recorded player.",
+                "recorderNameTag": "Recording player's name tag",
+                "recorderNameTagHint": "The name over the player who recorded. Off by default, as in game, where players never see their own name. Other players keep theirs.",
                 "hudHint": "Applies to the preview and to exported video.",
                 "previewAudio": "Audio",
                 "previewMute": "Mute",

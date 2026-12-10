@@ -25,6 +25,7 @@
 #include "playback/visuals/ReplayFirstPersonHandHooks.h"
 #include "playback/visuals/ReplayHudHooks.h"
 #include "playback/visuals/ReplayHudVisibility.h"
+#include "playback/visuals/ReplayNameTagHooks.h"
 #include "playback/visuals/ReplaySubjectHideHooks.h"
 
 #include "ll/api/event/EventBus.h"
@@ -133,6 +134,7 @@ bool Playback::hook() {
     }
     screen::hookRecordControls(true);
     visuals::hookReplayHudVisibility(true);
+    visuals::hookReplayNameTags(true);
 
     getEventListeners().emplace(
         ll::event::EventBus::getInstance().emplaceListener<ll::event::ClientCommandRegisterEvent>([this](auto&&) {
@@ -241,6 +243,7 @@ bool Playback::unhook() {
         getSelf().getLogger().warn("Unable to remove the seek freeze hook during shutdown");
     }
     visuals::hookReplayHudVisibility(false);
+    visuals::hookReplayNameTags(false);
     screen::hookRecordControls(false);
     screen::hookMainMenu(false);
     getEventListeners().clear();
