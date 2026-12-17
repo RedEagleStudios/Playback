@@ -279,6 +279,17 @@ std::optional<ShaderPackInfo> readShaderPack(std::filesystem::path const& pack) 
     for (auto const& [name, text] : *files) {
         if (lower(name) == "lang/en_us.lang") readLang(info, text);
     }
+    // Options the pack names in its lang file but puts on no screen are left for Playback to set and key (Red's
+    // FACE_EXPRESSION): they go at the end of the main screen. Unnamed ones stay hidden, as internal switches.
+    if (auto main = info.screens.find(""); main != info.screens.end()) {
+        std::set<std::string_view> listed;
+        for (auto const& [screen, entries] : info.screens) listed.insert(entries.begin(), entries.end());
+        std::vector<std::string> extra;
+        for (auto const& [name, option] : info.options) {
+            if (!listed.contains(name) && info.lang.contains("option." + name)) extra.push_back(name);
+        }
+        main->second.insert(main->second.end(), extra.begin(), extra.end());
+    }
     return info;
 }
 
