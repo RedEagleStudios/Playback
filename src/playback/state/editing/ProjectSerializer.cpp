@@ -284,7 +284,7 @@ CameraEntity cameraFrom(json const& node) {
     }
     if (auto const* follow = objectAt(node, "follow")) {
         FollowSettings const defaults;
-        camera.follow.style    = enumOr(*follow, "style", defaults.style, static_cast<int>(model::FollowStyle::Tripod));
+        camera.follow.style    = enumOr(*follow, "style", defaults.style, static_cast<int>(model::FollowStyle::Front));
         camera.follow.distance = finiteOr(*follow, "distance", defaults.distance);
         camera.follow.height   = finiteOr(*follow, "height", defaults.height);
         camera.follow.side     = finiteOr(*follow, "side", defaults.side);

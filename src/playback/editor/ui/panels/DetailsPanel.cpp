@@ -1844,6 +1844,7 @@ void DetailsPanel::drawFollowSection(PanelContext const& ctx, state::editing::mo
         "playback.refactorEditor.details.followStyleShoulder"_tr(),
         "playback.refactorEditor.details.followStyleOrbit"_tr(),
         "playback.refactorEditor.details.followStyleTripod"_tr(),
+        "playback.refactorEditor.details.followStyleFront"_tr(),
     };
     auto const current = static_cast<std::size_t>(follow.style);
     ImGui::TextDisabled("%s", "playback.refactorEditor.details.followStyle"_tr().c_str());

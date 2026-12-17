@@ -297,7 +297,7 @@ struct ShortcutGroup {
          {
              {key(EditorKeybind::OpenExport), "playback.refactorEditor.shortcuts.export"_tr()},
              {key(EditorKeybind::ToggleViewportFullscreen), "playback.refactorEditor.shortcuts.viewport"_tr()},
-             {"Ctrl+Wheel", "playback.refactorEditor.shortcuts.viewportZoom"_tr()},
+             {"Wheel", "playback.refactorEditor.shortcuts.viewportZoom"_tr()},
              {shortcutPair(EditorKeybind::DecreaseUiScale, EditorKeybind::IncreaseUiScale),
               "playback.refactorEditor.shortcuts.uiScale"_tr()},
              {key(EditorKeybind::ResetUiScale), "playback.refactorEditor.shortcuts.uiScaleReset"_tr()},

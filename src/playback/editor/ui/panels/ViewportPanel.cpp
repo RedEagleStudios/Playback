@@ -267,14 +267,15 @@ void ViewportPanel::draw(PanelContext const& ctx) {
         mPickedEntity = pickEntityAt(ctx, ImGui::GetMousePos());
         ImGui::OpenPopup("##viewport-entity-menu");
     }
-    // Middle-drag pans a zoomed picture; Ctrl+wheel anywhere over the viewer zooms about the cursor.
+    // Middle-drag pans a zoomed picture; the wheel anywhere over the viewer zooms about the cursor (while flying the
+    // wheel never reaches here: it sets the fly speed).
     ImGuiIO const& io = ImGui::GetIO();
     if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
         mPan.x += io.MouseDelta.x;
         mPan.y += io.MouseDelta.y;
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     }
-    if (io.KeyCtrl && io.MouseWheel != 0.0f && ImGui::IsWindowHovered()
+    if (io.MouseWheel != 0.0f && ImGui::IsWindowHovered()
         && ImGui::IsMouseHoveringRect(sceneMin, sceneMax)) {
         zoomAt(mZoom * std::pow(kWheelZoomStep, io.MouseWheel), io.MousePos);
     }
@@ -323,14 +324,18 @@ void ViewportPanel::drawPlayerBar(PanelContext const& ctx, ImVec2 const& origin,
     float const  rowY   = std::max(0.0f, (height - unit) * 0.5f);
     ImVec2 const barMin = ImGui::GetCursorScreenPos();
 
-    // Time on the left, as on the timeline's transport: where the playhead is, then the replay's length.
-    std::string const current = widgets::formatTick(state.currentTick);
-    std::string const total   = " / " + widgets::formatTick(state.totalTicks);
-    float const       textY   = widgets::textYForCentre(barMin.y + rowY + unit * 0.5f, current.c_str());
-    float const       currentWidth = ImGui::CalcTextSize(current.c_str()).x;
-    drawList->AddText({barMin.x + gutter, textY}, theme::kText, current.c_str());
-    drawList->AddText({barMin.x + gutter + currentWidth, textY}, theme::kTextDim, total.c_str());
-    float const timeEnd = gutter + currentWidth + ImGui::CalcTextSize(total.c_str()).x;
+    // The time and play button only in full screen: otherwise the timeline's transport right below has them.
+    bool const  fullscreen = ctx.commands.isViewportFullscreen();
+    float       timeEnd    = 0.0f;
+    if (fullscreen) {
+        std::string const current      = widgets::formatTick(state.currentTick);
+        std::string const total        = " / " + widgets::formatTick(state.totalTicks);
+        float const       textY        = widgets::textYForCentre(barMin.y + rowY + unit * 0.5f, current.c_str());
+        float const       currentWidth = ImGui::CalcTextSize(current.c_str()).x;
+        drawList->AddText({barMin.x + gutter, textY}, theme::kText, current.c_str());
+        drawList->AddText({barMin.x + gutter + currentWidth, textY}, theme::kTextDim, total.c_str());
+        timeEnd = gutter + currentWidth + ImGui::CalcTextSize(total.c_str()).x;
+    }
 
     // Full, zoom, Ratio and full screen, right-aligned; measured first so play can centre between them and the time.
     char zoomText[16]{};
@@ -340,19 +345,22 @@ void ViewportPanel::drawPlayerBar(PanelContext const& ctx, ImVec2 const& origin,
     float const       fitWidth   = ImGui::CalcTextSize(fitLabel.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
     float const       groupWidth = fitWidth + gutter + widgets::dropdownChipWidth(zoomText, ICON_SEARCH) + gutter
                            + widgets::dropdownChipWidth(ratioLabel.c_str()) + gutter + unit;
-    float const groupX   = std::max(timeEnd + gutter * 2.0f + unit, width - gutter - groupWidth);
+    float const groupX   = std::max(timeEnd + gutter * 2.0f + (fullscreen ? unit : 0.0f), width - gutter - groupWidth);
     float const playMinX = timeEnd + gutter;
     float const playX    = std::clamp((width - unit) * 0.5f, playMinX, std::max(playMinX, groupX - gutter - unit));
 
     using widgets::VectorIcon;
-    ImGui::SetCursorPos({playX, rowY});
-    if (widgets::vectorIconButton(
-            "##player-play",
-            state.paused ? VectorIcon::Play : VectorIcon::Pause,
-            (state.paused ? "playback.refactorEditor.timeline.play"_tr() : "playback.refactorEditor.timeline.pause"_tr())
-                .c_str()
-        )) {
-        ctx.submitAction({EditorActionType::TogglePause});
+    if (fullscreen) {
+        ImGui::SetCursorPos({playX, rowY});
+        if (widgets::vectorIconButton(
+                "##player-play",
+                state.paused ? VectorIcon::Play : VectorIcon::Pause,
+                (state.paused ? "playback.refactorEditor.timeline.play"_tr()
+                              : "playback.refactorEditor.timeline.pause"_tr())
+                    .c_str()
+            )) {
+            ctx.submitAction({EditorActionType::TogglePause});
+        }
     }
 
     ImGui::SetCursorPos({groupX, rowY});
@@ -408,7 +416,6 @@ void ViewportPanel::drawPlayerBar(PanelContext const& ctx, ImVec2 const& origin,
     }
 
     ImGui::SameLine(0.0f, gutter);
-    bool const        fullscreen = ctx.commands.isViewportFullscreen();
     std::string const fullscreenTooltip =
         fullscreen ? "playback.refactorEditor.viewport.exitFullscreen"_tr()
                    : "playback.refactorEditor.viewport.fullscreen"_tr() + " ("

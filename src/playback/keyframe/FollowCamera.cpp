@@ -61,6 +61,17 @@ CameraRenderState followCameraPose(
         lookAt(camera, eye);
         return camera;
     }
+    case FollowStyle::Front: {
+        // Vanilla's front view: ahead of the subject along its view, looking back at its face.
+        double const yaw   = eye.yaw * RadiansPerDegree;
+        double const pitch = eye.pitch * RadiansPerDegree;
+        camera.x           = static_cast<float>(eye.x - std::sin(yaw) * std::cos(pitch) * settings.distance);
+        camera.y           = static_cast<float>(eye.y - std::sin(pitch) * settings.distance + settings.height);
+        camera.z           = static_cast<float>(eye.z + std::cos(yaw) * std::cos(pitch) * settings.distance);
+        camera             = clipped(eye, camera, clip);
+        lookAt(camera, eye);
+        return camera;
+    }
     case FollowStyle::Tripod:
         if (settings.hasTripod) {
             camera.x = settings.tripod.x;
