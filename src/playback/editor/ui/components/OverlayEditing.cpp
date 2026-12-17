@@ -25,7 +25,7 @@ namespace {
 
 constexpr int kDefaultLayerTicks = 100;
 
-std::string defaultName(OverlayKind kind, ShapeKind shape, int points, BlurStyle blur, LightStyle light, int number) {
+std::string defaultName(OverlayKind kind, ShapeKind shape, int points, BlurStyle blur, int number) {
     switch (kind) {
     case OverlayKind::Title:
         return "playback.refactorEditor.layers.defaultTitle"_tr(number);
@@ -34,7 +34,7 @@ std::string defaultName(OverlayKind kind, ShapeKind shape, int points, BlurStyle
     case OverlayKind::Blur:
         return "playback.refactorEditor.layers.defaultBlur"_tr(blurStyleName(blur), number);
     case OverlayKind::Light:
-        return "playback.refactorEditor.layers.defaultBlur"_tr(lightStyleName(light), number);
+        return "playback.refactorEditor.layers.defaultLight"_tr(number);
     case OverlayKind::StandIn:
         return "playback.refactorEditor.standIn.defaultName"_tr(number);
     case OverlayKind::Screen:
@@ -96,8 +96,7 @@ OverlayItem makeLayer(
     int                   tick,
     ShapeKind             shape,
     int                   points,
-    BlurStyle             blur,
-    LightStyle            light
+    BlurStyle             blur
 ) {
     OverlayItem item;
     item.id          = nextId(project);
@@ -125,23 +124,19 @@ OverlayItem makeLayer(
         item.transform.height = 0.3f;
     }
     if (kind == OverlayKind::Light) {
-        // A warm key light from the upper left that reads at once; a spot points down and right into the frame.
-        item.light.style      = light;
-        item.light.kelvin     = 4500.0f;
-        item.transform.x      = light == LightStyle::Spot ? 0.2f : 0.35f;
-        item.transform.y      = light == LightStyle::Spot ? 0.1f : 0.35f;
-        item.transform.width  = light == LightStyle::Spot ? 0.05f : 0.6f;
-        item.transform.height = light == LightStyle::Spot ? 0.9f : 0.6f;
-        item.transform.rotation = light == LightStyle::Spot ? 60.0f : light == LightStyle::Strip ? 45.0f : 0.0f;
-        if (light == LightStyle::Strip) item.transform.height = 0.25f;
-        if (light == LightStyle::Ambient) item.light.level = 0.3f;
+        // A warm light a block above the ground the camera looks across, so it lights what is in view at once.
+        item.light.kelvin = 3500.0f;
+        if (auto point = pointInFrontOfCamera(4.0f)) {
+            point->y += 1.0f;
+            item.light.position = *point;
+        }
     }
 
     int const sameKind = static_cast<int>(std::ranges::count_if(project.overlays, [&](OverlayItem const& other) {
         return other.kind == kind;
     }));
     for (int number = sameKind + 1;; ++number) {
-        item.name = defaultName(kind, shape, item.shape.points, blur, light, number);
+        item.name = defaultName(kind, shape, item.shape.points, blur, number);
         if (std::ranges::none_of(project.overlays, [&](OverlayItem const& other) { return other.name == item.name; }))
             break;
     }
@@ -201,34 +196,6 @@ char const* blurStyleIcon(BlurStyle style) {
     return ICON_BLUR;
 }
 
-std::string lightStyleName(LightStyle style) {
-    switch (style) {
-    case LightStyle::Point:
-        return "playback.refactorEditor.layers.lightPoint"_tr();
-    case LightStyle::Spot:
-        return "playback.refactorEditor.layers.lightSpot"_tr();
-    case LightStyle::Strip:
-        return "playback.refactorEditor.layers.lightStrip"_tr();
-    case LightStyle::Ambient:
-        return "playback.refactorEditor.layers.lightAmbient"_tr();
-    }
-    return {};
-}
-
-char const* lightStyleIcon(LightStyle style) {
-    switch (style) {
-    case LightStyle::Point:
-        return ICON_LIGHT_POINT;
-    case LightStyle::Spot:
-        return ICON_LIGHT_SPOT;
-    case LightStyle::Strip:
-        return ICON_LIGHT_STRIP;
-    case LightStyle::Ambient:
-        return ICON_LIGHT_AMBIENT;
-    }
-    return ICON_LIGHT_POINT;
-}
-
 char const* icon(OverlayItem const& item) {
     switch (item.kind) {
     case OverlayKind::Title:
@@ -238,7 +205,7 @@ char const* icon(OverlayItem const& item) {
     case OverlayKind::Blur:
         return blurStyleIcon(item.blur.style);
     case OverlayKind::Light:
-        return lightStyleIcon(item.light.style);
+        return ICON_LIGHT_POINT;
     case OverlayKind::StandIn:
         return ICON_STANDIN;
     case OverlayKind::Screen:

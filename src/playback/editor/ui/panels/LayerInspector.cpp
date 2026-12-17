@@ -25,6 +25,7 @@ namespace playback::editor::ui {
 
 using namespace ll::i18n_literals;
 using state::editing::model::Color4;
+using state::editing::model::LightSettings;
 using state::editing::model::OverlayItem;
 using state::editing::model::OverlayKind;
 using state::editing::model::ShapeKind;
@@ -386,54 +387,36 @@ void LayerInspector::drawModelSection(OverlayItem& item) {
 }
 
 void LayerInspector::drawLightSection(OverlayItem& item) {
-    using state::editing::model::LightStyle;
     auto& light = item.light;
     if (!property::beginSection((ICON_LIGHT_POINT "  " + "playback.refactorEditor.layers.light"_tr()).c_str())) return;
 
-    label("playback.refactorEditor.layers.lightStyle"_tr());
-    std::string const current = std::string(overlays::lightStyleIcon(light.style)) + "  " + overlays::lightStyleName(light.style);
-    if (widgets::beginCombo("##light-style", current.c_str())) {
-        for (auto const style : {LightStyle::Point, LightStyle::Spot, LightStyle::Strip, LightStyle::Ambient}) {
-            std::string const name = std::string(overlays::lightStyleIcon(style)) + "  " + overlays::lightStyleName(style);
-            if (ImGui::Selectable(name.c_str(), style == light.style)) light.style = style;
-        }
-        widgets::endCombo();
-    }
-    // Level in percent of the picture's own brightness: 100% doubles it, negative darkens.
-    keyRow(item, "light-level", ICON_EXPOSURE, "playback.refactorEditor.layers.lightLevel"_tr(), "lightLevel", -100.0f, 2000.0f, "%+.0f%%", 100.0f);
-    keyRow(item, "light-hardness", nullptr, "playback.refactorEditor.layers.lightHardness"_tr(), "lightHardness", 0.0f, 100.0f, "%.0f%%", 100.0f);
+    keyRow(item, "light-level", ICON_EXPOSURE, "playback.refactorEditor.layers.lightLevel"_tr(), "lightLevel", 0.0f, LightSettings::MaxLevel, "%.0f");
     keyRow(item, "light-kelvin", ICON_TEMPERATURE, "playback.refactorEditor.layers.lightKelvin"_tr(), "lightKelvin", 1000.0f, 12000.0f, "%.0f K");
-    auto const filter = keyframes::colorRow(
-        "light-filter",
-        ICON_PALETTE,
-        "playback.refactorEditor.layers.lightFilter"_tr(),
-        item.channels,
-        "lightFilter",
-        light.filter,
-        mLocalTick
-    );
-    if (filter.seek) mSeek = filter.seek;
+    keyRow(item, "light-glow", nullptr, "playback.refactorEditor.layers.lightGlow"_tr(), "lightGlow", 0.0f, 100.0f, "%.0f%%", 100.0f);
 
-    if (light.style != LightStyle::Ambient) {
-        keyRow(item, "x", ICON_POSITION, "playback.refactorEditor.layers.positionX"_tr(), "x", -50.0f, 150.0f, "%.1f%%", 100.0f);
-        keyRow(item, "y", ICON_POSITION, "playback.refactorEditor.layers.positionY"_tr(), "y", -50.0f, 150.0f, "%.1f%%", 100.0f);
-        keyRow(item, "rotation", ICON_ROTATE, "playback.refactorEditor.layers.rotation"_tr(), "rotation", -180.0f, 180.0f, "%.1f°");
+    if (light.position) {
+        keyRow(item, "light-x", ICON_POSITION, "X", "lightX", 0.0f, 0.0f, "%.2f");
+        keyRow(item, "light-y", ICON_POSITION, "Y", "lightY", 0.0f, 0.0f, "%.2f");
+        keyRow(item, "light-z", ICON_POSITION, "Z", "lightZ", 0.0f, 0.0f, "%.2f");
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::kError);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted("playback.refactorEditor.layers.lightUnplaced"_tr().c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
     }
-    switch (light.style) {
-    case LightStyle::Point:
-        keyRow(item, "width", ICON_SCALE, "playback.refactorEditor.layers.width"_tr(), "width", 0.5f, 400.0f, "%.1f%%", 100.0f);
-        keyRow(item, "height", ICON_SCALE, "playback.refactorEditor.layers.height"_tr(), "height", 0.5f, 400.0f, "%.1f%%", 100.0f);
-        break;
-    case LightStyle::Spot:
-        keyRow(item, "light-spread", nullptr, "playback.refactorEditor.layers.lightSpread"_tr(), "lightSpread", 1.0f, 89.0f, "%.1f°");
-        keyRow(item, "height", ICON_SCALE, "playback.refactorEditor.layers.lightReach"_tr(), "height", 0.5f, 400.0f, "%.1f%%", 100.0f);
-        keyRow(item, "width", ICON_SCALE, "playback.refactorEditor.layers.lightSource"_tr(), "width", 0.0f, 100.0f, "%.1f%%", 100.0f);
-        break;
-    case LightStyle::Strip:
-        keyRow(item, "height", ICON_SCALE, "playback.refactorEditor.layers.lightThickness"_tr(), "height", 0.5f, 400.0f, "%.1f%%", 100.0f);
-        break;
-    case LightStyle::Ambient:
-        break;
+    if (property::actionButton("playback.refactorEditor.layers.placeInView"_tr().c_str())) {
+        if (auto point = overlays::pointInFrontOfCamera(4.0f)) {
+            point->y += 1.0f;
+            // A light placed for the first time takes the place as its value; a placed one keys the move.
+            if (!light.position) {
+                light.position = *point;
+            } else {
+                setKeyed(item, "lightX", point->x);
+                setKeyed(item, "lightY", point->y);
+                setKeyed(item, "lightZ", point->z);
+            }
+        }
     }
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("%s", "playback.refactorEditor.layers.lightHint"_tr().c_str());

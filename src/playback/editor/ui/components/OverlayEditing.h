@@ -11,22 +11,20 @@
 namespace playback::editor::ui::overlays {
 
 using state::editing::model::BlurStyle;
-using state::editing::model::LightStyle;
 using state::editing::model::OverlayItem;
 using state::editing::model::OverlayKind;
 using state::editing::model::ShapeKind;
 
 // A new layer of `kind` from `tick` for five seconds, named "<kind> <n>". A model stands a few blocks in front of the
-// camera, a shape of `shape` (with `points` corners for a polygon) sits in the frame's centre, a blur of `blur` covers
-// the whole frame, a light of `light` shines in from the upper left.
+// camera and a light block a block above the ground there, a shape of `shape` (with `points` corners for a polygon)
+// sits in the frame's centre, a blur of `blur` covers the whole frame.
 [[nodiscard]] OverlayItem makeLayer(
     state::editing::model::EditorStateExt const& project,
     OverlayKind                                  kind,
     int                                          tick,
     ShapeKind                                    shape  = ShapeKind::Rectangle,
     int                                          points = 3,
-    BlurStyle                                    blur   = BlurStyle::Gaussian,
-    LightStyle                                   light  = LightStyle::Point
+    BlurStyle                                    blur   = BlurStyle::Gaussian
 );
 
 [[nodiscard]] OverlayItem const* find(state::editing::model::EditorStateExt const& project, std::string const& id);
@@ -46,9 +44,6 @@ void endPreview(PanelContext const& ctx);
 // A blur style's name and glyph, for menus and the inspector.
 [[nodiscard]] std::string blurStyleName(BlurStyle style);
 [[nodiscard]] char const* blurStyleIcon(BlurStyle style);
-// A light style's name and glyph.
-[[nodiscard]] std::string lightStyleName(LightStyle style);
-[[nodiscard]] char const* lightStyleIcon(LightStyle style);
 
 // Asks for a .mimodel file; its UTF-8 path, or none when cancelled.
 [[nodiscard]] std::optional<std::string> pickModelFile();

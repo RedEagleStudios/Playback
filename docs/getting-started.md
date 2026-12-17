@@ -129,6 +129,8 @@ Preview **Mute**, **Volume**, and **Silent while paused** are saved with the edi
 
 The three shading buttons at the right of the viewport toolbar set how the preview draws the replay, as in a 3D package. **Flat** turns off lighting, shadows and shader packs and switches to Simple graphics: the lightest view to edit in, with caves fully lit. **Lit** shows the project's graphics with the game's own lighting and shadows, without a shader pack. **Rendered** shows the shader pack picked under the arrow beside them, or vanilla when none is picked. Exports always render with the project's graphics and the Rendered pack, whatever the viewport shows. Shader packs come from the Arke mod's `shaderpacks` folder; Playback switches Arke's own setting while a replay is open and puts it back when the replay closes.
 
+The bar under the picture shows the playhead's time and a play button, and on the right **Full**, the zoom menu, **Ratio** and full screen. **Ratio** sets the frame shape (16:9, 21:9, 4:3, 1:1, 9:16, 2.39:1), which exports follow. The zoom only changes how the preview shows the picture, never an export: the menu offers **Fit** and sizes in percent of the game's own pixels, `Ctrl+Wheel` over the picture zooms around the cursor, dragging with the middle mouse button pans a zoomed picture, and **Full** fits it again. Each replay opens fitted. Full screen (`Ctrl+Shift+F`) hides the menu bar, inspector and timeline so the picture and its bar fill the window; `Esc` or the button leaves it.
+
 ## Keyboard Shortcuts
 
 **Help > Keyboard Shortcuts** lists the current bindings in the editor.
@@ -152,7 +154,8 @@ The three shading buttons at the right of the viewport toolbar set how the previ
 | `Ctrl+Z` / `Ctrl+Y`             | Undo / redo                     |
 | `Ctrl+S`                        | Save the project                |
 | `Ctrl+E`                        | Open the export settings        |
-| `Ctrl+Shift+F`                  | Maximize / restore the viewport |
+| `Ctrl+Shift+F`                  | Full-screen viewport / leave    |
+| `Ctrl+Wheel`                    | Zoom the viewport               |
 | `Ctrl+Shift+-` / `Ctrl+Shift+=` | Smaller / larger interface      |
 | `Ctrl+Shift+0`                  | Reset the interface scale       |
 | `Esc` (hold 0.8 s)              | Exit the replay and save        |

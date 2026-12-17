@@ -177,6 +177,17 @@ std::map<std::string, std::string> readShaderTemplate(std::filesystem::path cons
 } // namespace
 
 void DetailsPanel::draw(PanelContext const& ctx) {
+    // A new pick (a camera, layer, keyframe or anything else, from any panel or shortcut) shows its adjustments
+    // whatever page was open. The Stand-in page stays up for picks on the Replay layer it marks its In and Out on.
+    if (ctx.selection.pickCount() != mSeenPicks) {
+        mSeenPicks             = ctx.selection.pickCount();
+        bool const replayLayer = ctx.selection.getAs<state::editing::model::SelectedWorldActor>()
+                              || ctx.selection.getAs<state::editing::model::SelectedWorldActorSegment>();
+        if (ctx.selection.hasSelection() && !(mPage == InspectorPage::StandIn && replayLayer)) {
+            mPage = InspectorPage::Adjustment;
+        }
+    }
+
     ImVec2 const origin = ImGui::GetCursorScreenPos();
     ImVec2 const avail  = ImGui::GetContentRegionAvail();
     float const  railW  = metrics::rail();
@@ -207,8 +218,8 @@ void DetailsPanel::draw(PanelContext const& ctx) {
         case InspectorPage::StandIn:
             drawStandInPage(ctx);
             break;
-        case InspectorPage::Selection:
-            drawSelectionPage(ctx);
+        case InspectorPage::Adjustment:
+            drawAdjustmentPage(ctx);
             break;
         case InspectorPage::Export:
             drawExportPage(ctx);
@@ -239,11 +250,11 @@ void DetailsPanel::drawRail(PanelContext const& ctx, float width, float height) 
     };
     bool const       exportActive = exporting::isExportActive(ctx.state.exportStatus.state);
     std::array const entries{
-        Entry{InspectorPage::Selection, ICON_PANEL_LEFT, "playback.refactorEditor.inspector.selection"_tr(), true},
-        Entry{InspectorPage::StandIn,   ICON_STANDIN,    "playback.refactorEditor.standIn.title"_tr(),       true},
-        Entry{InspectorPage::Export,    ICON_EXPORT,     "playback.refactorEditor.inspector.export"_tr(),    true},
-        Entry{InspectorPage::Preview,   ICON_EYE,        "playback.refactorEditor.inspector.preview"_tr(),   true},
-        Entry{InspectorPage::Settings,  ICON_SETTINGS,   "playback.refactorEditor.inspector.settings"_tr(),  true},
+        Entry{InspectorPage::Adjustment, ICON_PANEL_LEFT, "playback.refactorEditor.inspector.adjustment"_tr(), true},
+        Entry{InspectorPage::StandIn,    ICON_STANDIN,    "playback.refactorEditor.standIn.title"_tr(),        true},
+        Entry{InspectorPage::Export,     ICON_EXPORT,     "playback.refactorEditor.inspector.export"_tr(),     true},
+        Entry{InspectorPage::Preview,    ICON_EYE,        "playback.refactorEditor.inspector.preview"_tr(),    true},
+        Entry{InspectorPage::Settings,   ICON_SETTINGS,   "playback.refactorEditor.inspector.settings"_tr(),   true},
     };
 
     float const button = metrics::iconButton();
@@ -262,7 +273,7 @@ void DetailsPanel::drawRail(PanelContext const& ctx, float width, float height) 
     (void)exportActive;
 }
 
-void DetailsPanel::drawSelectionPage(PanelContext const& ctx) {
+void DetailsPanel::drawAdjustmentPage(PanelContext const& ctx) {
     auto const  project   = ctx.state.project;
     auto const& selection = ctx.selection;
     std::string subject   = "playback.refactorEditor.details.noSelection"_tr();
@@ -286,7 +297,7 @@ void DetailsPanel::drawSelectionPage(PanelContext const& ctx) {
     } else if (auto layer = LayerInspector::subject(ctx); !layer.empty()) {
         subject = std::move(layer);
     }
-    property::beginInspector("playback.refactorEditor.inspector.selection"_tr(), subject);
+    property::beginInspector("playback.refactorEditor.inspector.adjustment"_tr(), subject);
 
     if (drawWorldActor(ctx)) return;
     if (drawWorldActorSegment(ctx)) return;
@@ -1267,13 +1278,11 @@ void DetailsPanel::drawStandInPage(PanelContext const& ctx) {
     ImGui::TextDisabled("%s", "playback.refactorEditor.standIn.hint"_tr().c_str());
     ImGui::PopTextWrapPos();
 
-    // A hire finishes on the controller's next tick: the new layer is selected, or the reason it failed shows.
+    // A hire finishes on the controller's next tick: the new layer is selected (which opens its adjustments), or the
+    // reason it failed shows.
     if (!mHireId.empty() && ctx.state.standInHireSerial != mHireSerial) {
         mHireError = ctx.state.standInError;
-        if (mHireError.empty()) {
-            ctx.selection.select(state::editing::model::SelectedOverlay{mHireId});
-            mPage = InspectorPage::Selection;
-        }
+        if (mHireError.empty()) ctx.selection.select(state::editing::model::SelectedOverlay{mHireId});
         mHireId.clear();
     }
 
@@ -2160,10 +2169,16 @@ void DetailsPanel::drawShaderSection(PanelContext const& ctx) {
     auto const                                project = world.shaderOptions.find(packName);
     static std::map<std::string, std::string> const none;
     auto const& projectValues = project != world.shaderOptions.end() ? project->second : none;
-    if (!projectValues.empty()
+    auto const  packKey       = [&](std::string const& name) {
+        auto const parts = editing::model::shaderChannelParts(name);
+        return parts && parts->first == packName;
+    };
+    bool const keyed = std::ranges::any_of(world.channels, [&](auto const& entry) { return packKey(entry.first); });
+    if ((!projectValues.empty() || keyed)
         && property::actionButton("playback.refactorEditor.inspector.shaderReset"_tr().c_str())) {
         auto edited = world;
         edited.shaderOptions.erase(packName);
+        std::erase_if(edited.channels, [&](auto const& entry) { return packKey(entry.first); });
         EditorAction action{EditorActionType::SetWorldSettings};
         action.worldSettings = std::move(edited);
         ctx.submitAction(std::move(action));
@@ -2188,16 +2203,32 @@ void DetailsPanel::drawShaderScreen(
     if (entries == pack.screens.end() || depth > 8) return;
     auto const& packName = ctx.commands.renderShaderPack();
     auto const& user     = ctx.commands.userShaderOptions();
-    // Playback's value for one option; nullopt hands it back to the user's own.
-    auto const set = [&](std::string const& name, std::optional<std::string> value) {
-        auto  edited = ctx.state.project->world;
+    auto const& world    = ctx.state.project->world;
+    int const   tick     = ctx.state.currentTick;
+    auto const  submit   = [&](editing::model::WorldSettings edited) {
+        EditorAction action{EditorActionType::SetWorldSettings};
+        action.worldSettings = std::move(edited);
+        ctx.submitAction(std::move(action));
+    };
+    // Playback's value for one option; nullopt hands it back to the user's own, keys and all. A keyed option keys the
+    // value at the playhead.
+    auto const set = [&](std::string const& name, integration::ShaderOption const& option,
+                         std::optional<std::string> value) {
+        auto       edited  = world;
+        auto const channel = editing::model::shaderChannelName(packName, name);
+        if (value && editing::model::hasKeys(edited.channels, channel)) {
+            auto const key = integration::shaderKeyValue(option, *value);
+            if (!key) return;
+            edited.channels[channel][tick].value = *key;
+            submit(std::move(edited));
+            return;
+        }
         auto& values = edited.shaderOptions[packName];
         if (value) values.insert_or_assign(name, std::move(*value));
         else values.erase(name);
         if (values.empty()) edited.shaderOptions.erase(packName);
-        EditorAction action{EditorActionType::SetWorldSettings};
-        action.worldSettings = std::move(edited);
-        ctx.submitAction(std::move(action));
+        if (!value) edited.channels.erase(channel);
+        submit(std::move(edited));
     };
 
     for (auto const& entry : entries->second) {
@@ -2212,23 +2243,63 @@ void DetailsPanel::drawShaderScreen(
         auto const* option = pack.option(entry);
         if (!option) continue;
 
+        auto const channelName = editing::model::shaderChannelName(packName, entry);
+        auto const keys        = world.channels.find(channelName);
+        bool const keyed       = keys != world.channels.end() && !keys->second.empty();
         auto const projectValue = projectValues.find(entry);
         auto const userValue    = user.find(entry);
-        bool const ours         = projectValue != projectValues.end();
-        auto const value        = ours                     ? projectValue->second
-                                : userValue != user.end() ? userValue->second
-                                                          : option->defaultValue;
-        // Options the project sets are marked; right-clicking one hands it back to the user's own value.
+        bool const ours         = keyed || projectValue != projectValues.end();
+        // A keyed option shows its value at the playhead.
+        auto const value = keyed ? integration::shaderValueAtKey(
+                                       *option,
+                                       editing::model::sampleChannel(keys->second, tick).value_or(0.0f)
+                                   )
+                         : projectValue != projectValues.end() ? projectValue->second
+                         : userValue != user.end()             ? userValue->second
+                                                               : option->defaultValue;
+        // Options the project sets or keys are marked; right-clicking one hands it back to the user's own value.
         auto const label   = (ours ? "* " : "") + pack.text("option." + entry, entry);
         auto const comment = pack.text("option." + entry + ".comment", "");
+        auto const menu    = [&] {
+            if (!comment.empty()) widgets::itemTooltip(comment.c_str());
+            if (ours && ImGui::BeginPopupContextItem("##reset")) {
+                if (ImGui::MenuItem("playback.refactorEditor.inspector.shaderResetOption"_tr().c_str())) {
+                    set(entry, *option, std::nullopt);
+                }
+                ImGui::EndPopup();
+            }
+        };
+        // The diamond keys the value shown; its key holds the value as shaderKeyValue encodes it.
+        auto const keyRow = [&](std::string const* rowLabel, std::string const& shownValue) {
+            editing::model::ValueChannels channels;
+            if (keyed) channels.emplace(channelName, keys->second);
+            auto const result = keyframes::keyHeader(
+                "key",
+                rowLabel,
+                channels,
+                channelName,
+                tick,
+                integration::shaderKeyValue(*option, shownValue).value_or(0.0f)
+            );
+            if (result.seek) ctx.commands.seekTo(*result.seek);
+            if (!result.changed) return;
+            auto edited = world;
+            edited.channels.erase(channelName);
+            if (auto kept = channels.find(channelName); kept != channels.end()) {
+                edited.channels.insert_or_assign(channelName, std::move(kept->second));
+            }
+            submit(std::move(edited));
+        };
         ImGui::PushID(entry.c_str());
         if (option->toggle) {
             bool on = value == "true";
-            if (ImGui::Checkbox(label.c_str(), &on)) set(entry, on ? "true" : "false");
+            if (ImGui::Checkbox(label.c_str(), &on)) set(entry, *option, on ? "true" : "false");
+            menu();
+            keyRow(nullptr, value);
         } else {
-            ImGui::TextDisabled("%s", label.c_str());
             auto const current = std::ranges::find(option->values, value);
             int index = current != option->values.end() ? static_cast<int>(current - option->values.begin()) : 0;
+            keyRow(&label, option->values[index]);
             if (mShaderSliderDraft && mShaderSliderDraft->first == entry) index = mShaderSliderDraft->second;
             auto const shown = pack.text("value." + entry + "." + option->values[index], option->values[index]);
             ImGui::SetNextItemWidth(-1.0f);
@@ -2243,7 +2314,7 @@ void DetailsPanel::drawShaderScreen(
                 if (ImGui::IsItemDeactivated()) {
                     if (mShaderSliderDraft && mShaderSliderDraft->first == entry
                         && option->values[mShaderSliderDraft->second] != value) {
-                        set(entry, option->values[mShaderSliderDraft->second]);
+                        set(entry, *option, option->values[mShaderSliderDraft->second]);
                     }
                     mShaderSliderDraft.reset();
                 }
@@ -2251,18 +2322,12 @@ void DetailsPanel::drawShaderScreen(
                 for (auto const& candidate : option->values) {
                     auto const text = pack.text("value." + entry + "." + candidate, candidate);
                     if (ImGui::Selectable(text.c_str(), candidate == value) && candidate != value) {
-                        set(entry, candidate);
+                        set(entry, *option, candidate);
                     }
                 }
                 widgets::endCombo();
             }
-        }
-        if (!comment.empty()) widgets::itemTooltip(comment.c_str());
-        if (ours && ImGui::BeginPopupContextItem("##reset")) {
-            if (ImGui::MenuItem("playback.refactorEditor.inspector.shaderResetOption"_tr().c_str())) {
-                set(entry, std::nullopt);
-            }
-            ImGui::EndPopup();
+            menu();
         }
         ImGui::PopID();
     }

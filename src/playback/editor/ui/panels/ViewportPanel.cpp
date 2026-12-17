@@ -3,6 +3,7 @@
 #include "playback/editor/graphics/BlurEffects.h"
 #include "playback/editor/graphics/PreviewFrameAspect.h"
 #include "playback/editor/input/FlySpeed.h"
+#include "playback/editor/input/KeyMap.h"
 #include "playback/editor/ui/EditorTheme.h"
 #include "playback/editor/ui/components/Widgets.h"
 #include "playback/editor/ui/iconfont.h"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <string>
 #include <utility>
 
 namespace playback::editor::ui {
@@ -52,6 +54,13 @@ char const* aspectLabel(float ratio) {
 constexpr float kPickSlackPixels = 6.0f;
 // Entries in the nearby entities menu.
 constexpr size_t kNearbyEntityLimit = 30;
+
+// The viewport's zoom over the fitted picture, and what one notch of Ctrl+wheel multiplies it by.
+constexpr float kMinZoom       = 0.25f;
+constexpr float kMaxZoom       = 16.0f;
+constexpr float kWheelZoomStep = 1.2f;
+// The zoom menu's sizes, in percent of the game's own pixels.
+constexpr std::array kZoomPresets{50, 100, 150, 200, 300};
 
 void submitFollow(PanelContext const& ctx, std::string choice) {
     EditorAction action{EditorActionType::SetFollowRecordedPlayer};
@@ -145,31 +154,45 @@ void ViewportPanel::drawEntityPickMenu(PanelContext const& ctx) {
     ImGui::EndPopup();
 }
 
-void ViewportPanel::draw(PanelContext const& ctx, bool maximized) {
-    drawToolbar(ctx);
+void ViewportPanel::draw(PanelContext const& ctx) {
+    // Full screen is the picture and its player bar alone.
+    if (!ctx.commands.isViewportFullscreen()) drawToolbar(ctx);
 
-    ImVec2 const sceneSize = ImGui::GetContentRegionAvail();
+    float const  barHeight = metrics::toolbarRow();
+    ImVec2 const avail     = ImGui::GetContentRegionAvail();
     ImDrawList*  drawList  = ImGui::GetWindowDrawList();
     ImVec2 const sceneMin  = ImGui::GetCursorScreenPos();
+    // The player bar takes its row under the picture rather than covering it.
+    ImVec2 const sceneSize{std::max(1.0f, avail.x), std::max(1.0f, avail.y - barHeight)};
     ImVec2 const sceneMax{sceneMin.x + sceneSize.x, sceneMin.y + sceneSize.y};
+    mSceneRect = {sceneMin, sceneMax};
     drawList->AddRectFilled(sceneMin, sceneMax, theme::kViewportBg);
 
-    float const  sceneAspectRatio = sceneSize.x / std::max(1.0f, sceneSize.y);
-    ImVec2 const videoSize        = sceneAspectRatio > mVideoAspectRatio
+    float const  sceneAspectRatio = sceneSize.x / sceneSize.y;
+    ImVec2 const fitSize          = sceneAspectRatio > mVideoAspectRatio
                                       ? ImVec2(sceneSize.y * mVideoAspectRatio, sceneSize.y)
                                       : ImVec2(sceneSize.x, sceneSize.x / mVideoAspectRatio);
+    // The zoom scales the frame about its centre, which pans only as far as the frame still covers the viewer.
+    ImVec2 const videoSize(fitSize.x * mZoom, fitSize.y * mZoom);
+    ImVec2 const panLimit(
+        std::max(0.0f, (videoSize.x - sceneSize.x) * 0.5f),
+        std::max(0.0f, (videoSize.y - sceneSize.y) * 0.5f)
+    );
+    mPan = {std::clamp(mPan.x, -panLimit.x, panLimit.x), std::clamp(mPan.y, -panLimit.y, panLimit.y)};
     ImVec2 const videoMin(
-        sceneMin.x + (sceneSize.x - videoSize.x) * 0.5f,
-        sceneMin.y + (sceneSize.y - videoSize.y) * 0.5f
+        sceneMin.x + (sceneSize.x - videoSize.x) * 0.5f + mPan.x,
+        sceneMin.y + (sceneSize.y - videoSize.y) * 0.5f + mPan.y
     );
     ImVec2 const videoMax(videoMin.x + videoSize.x, videoMin.y + videoSize.y);
-    mVideoRect = {videoMin, videoMax};
+    ImVec2 const shownMin(std::max(videoMin.x, sceneMin.x), std::max(videoMin.y, sceneMin.y));
+    ImVec2 const shownMax(std::min(videoMax.x, sceneMax.x), std::min(videoMax.y, sceneMax.y));
+    mVideoRect = {shownMin, shownMax};
 
     // The game renders the whole window, and an export of any shape keeps the window's vertical view (Bedrock's FOV is
     // vertical). A narrower frame (9:16) is an exact centred crop of the window. A wider one (21:9, 2.39:1) sees past
     // the window's sides, so the game renders it into a centred band of the window at the frame's shape
     // (PreviewFrameAspect.h), and the frame shows that band; until the band is up, the window frame shows at the
-    // frame's height with dark sides.
+    // frame's height with dark sides. The zoom only scales how the texture is shown.
     ImVec2 const displaySize = ImGui::GetIO().DisplaySize;
     float const  gameAspect  = displaySize.x / std::max(1.0f, displaySize.y);
     mFrameAspectRequest      = mVideoAspectRatio > gameAspect ? std::optional{mVideoAspectRatio} : std::nullopt;
@@ -178,7 +201,11 @@ void ViewportPanel::draw(PanelContext const& ctx, bool maximized) {
     ImVec2 const imageSize   = banded ? videoSize : ImVec2(videoSize.y * gameAspect, videoSize.y);
     ImVec2 const imageMin(videoMin.x + (videoSize.x - imageSize.x) * 0.5f, videoMin.y);
     mImageRect = {imageMin, {imageMin.x + imageSize.x, videoMax.y}};
+    // The frame's height covers the window's (or the band's) rows of game pixels.
+    float const sourceRows = displaySize.y * (banded ? band->bottom - band->top : 1.0f);
+    mFitPixelScale         = sourceRows > 0.0f ? fitSize.y / sourceRows : 0.0f;
 
+    drawList->PushClipRect(sceneMin, sceneMax, true);
     if (mGameTexture) {
         float const  shownMinX = std::max(videoMin.x, imageMin.x);
         float const  shownMaxX = std::min(videoMax.x, imageMin.x + imageSize.x);
@@ -221,27 +248,181 @@ void ViewportPanel::draw(PanelContext const& ctx, bool maximized) {
                 drawList->AddLine({videoMin.x, y}, {videoMax.x, y}, theme::kThirdsGuide, thickness);
             }
         }
-        mCameraPath.draw(ctx, mImageRect, mVideoRect, drawList);
+        mCameraPath.draw(ctx, mImageRect, {videoMin, videoMax}, drawList);
     } else {
         mCameraPath.clear();
     }
     // Neutral 1px frame: the accent blue is reserved for selection state elsewhere in the editor.
     drawList->AddRect(videoMin, videoMax, theme::kBorder);
-    ImGui::SetCursorScreenPos(videoMin);
-    // The floating transport overlaps this hit box; without this it would keep the hover id.
-    ImGui::SetNextItemAllowOverlap();
-    ImGui::InvisibleButton("##viewport-video", videoSize);
+    drawList->PopClipRect();
+
+    ImGui::SetCursorScreenPos(shownMin);
+    ImGui::InvisibleButton(
+        "##viewport-video",
+        {std::max(1.0f, shownMax.x - shownMin.x), std::max(1.0f, shownMax.y - shownMin.y)},
+        ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle
+    );
     // Left click hands the mouse to the game; right click picks whatever entity is under the cursor.
     if (ctx.state.replayVisible && mGameTexture && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
         mPickedEntity = pickEntityAt(ctx, ImGui::GetMousePos());
         ImGui::OpenPopup("##viewport-entity-menu");
     }
+    // Middle-drag pans a zoomed picture; Ctrl+wheel anywhere over the viewer zooms about the cursor.
+    ImGuiIO const& io = ImGui::GetIO();
+    if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        mPan.x += io.MouseDelta.x;
+        mPan.y += io.MouseDelta.y;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    }
+    if (io.KeyCtrl && io.MouseWheel != 0.0f && ImGui::IsWindowHovered()
+        && ImGui::IsMouseHoveringRect(sceneMin, sceneMax)) {
+        zoomAt(mZoom * std::pow(kWheelZoomStep, io.MouseWheel), io.MousePos);
+    }
     drawEntityPickMenu(ctx);
 
-    mOverlayRect = {};
-    if (mInfoOverlayVisible) drawInfoOverlay(ctx, videoMin, drawList);
-    if (maximized) drawFloatingTransport(ctx, sceneMin, sceneMax);
-    input::drawFlySpeedIndicator(drawList, videoMin, videoMax);
+    if (mInfoOverlayVisible) drawInfoOverlay(ctx, shownMin, drawList);
+    input::drawFlySpeedIndicator(drawList, shownMin, shownMax);
+
+    ImGui::SetCursorScreenPos({sceneMin.x, sceneMax.y});
+    drawPlayerBar(ctx, {sceneMin.x, sceneMax.y}, sceneSize.x, barHeight);
+}
+
+void ViewportPanel::resetZoom() {
+    mZoom = 1.0f;
+    mPan  = {};
+}
+
+void ViewportPanel::zoomAt(float zoom, ImVec2 const& anchor) {
+    zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    ImVec2 const sceneCentre(
+        (mSceneRect.min.x + mSceneRect.max.x) * 0.5f,
+        (mSceneRect.min.y + mSceneRect.max.y) * 0.5f
+    );
+    // The anchor's offset from the frame's centre grows with the zoom; the centre moves to keep the anchor still.
+    float const  ratio = zoom / mZoom;
+    ImVec2 const centre(sceneCentre.x + mPan.x, sceneCentre.y + mPan.y);
+    mPan  = {
+        anchor.x - (anchor.x - centre.x) * ratio - sceneCentre.x,
+        anchor.y - (anchor.y - centre.y) * ratio - sceneCentre.y,
+    };
+    mZoom = zoom;
+}
+
+int ViewportPanel::zoomPercent() const { return static_cast<int>(std::lround(mZoom * mFitPixelScale * 100.0f)); }
+
+void ViewportPanel::drawPlayerBar(PanelContext const& ctx, ImVec2 const& origin, float width, float height) {
+    auto const& state    = ctx.state;
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    drawList->AddRectFilled(origin, {origin.x + width, origin.y + height}, theme::kBgHeader);
+    drawList->AddLine(origin, {origin.x + width, origin.y}, theme::kBorder);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
+    ImGui::BeginChild("##ViewportPlayerBar", {width, height}, false, ImGuiWindowFlags_NoScrollbar);
+    float const  unit   = metrics::iconButton();
+    float const  gutter = metrics::gutter();
+    float const  rowY   = std::max(0.0f, (height - unit) * 0.5f);
+    ImVec2 const barMin = ImGui::GetCursorScreenPos();
+
+    // Time on the left, as on the timeline's transport: where the playhead is, then the replay's length.
+    std::string const current = widgets::formatTick(state.currentTick);
+    std::string const total   = " / " + widgets::formatTick(state.totalTicks);
+    float const       textY   = widgets::textYForCentre(barMin.y + rowY + unit * 0.5f, current.c_str());
+    float const       currentWidth = ImGui::CalcTextSize(current.c_str()).x;
+    drawList->AddText({barMin.x + gutter, textY}, theme::kText, current.c_str());
+    drawList->AddText({barMin.x + gutter + currentWidth, textY}, theme::kTextDim, total.c_str());
+    float const timeEnd = gutter + currentWidth + ImGui::CalcTextSize(total.c_str()).x;
+
+    // Full, zoom, Ratio and full screen, right-aligned; measured first so play can centre between them and the time.
+    char zoomText[16]{};
+    std::snprintf(zoomText, sizeof(zoomText), "%d%%", zoomPercent());
+    std::string const fitLabel   = "playback.refactorEditor.viewport.fit"_tr();
+    std::string const ratioLabel = "playback.refactorEditor.viewport.ratio"_tr();
+    float const       fitWidth   = ImGui::CalcTextSize(fitLabel.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    float const       groupWidth = fitWidth + gutter + widgets::dropdownChipWidth(zoomText, ICON_SEARCH) + gutter
+                           + widgets::dropdownChipWidth(ratioLabel.c_str()) + gutter + unit;
+    float const groupX   = std::max(timeEnd + gutter * 2.0f + unit, width - gutter - groupWidth);
+    float const playMinX = timeEnd + gutter;
+    float const playX    = std::clamp((width - unit) * 0.5f, playMinX, std::max(playMinX, groupX - gutter - unit));
+
+    using widgets::VectorIcon;
+    ImGui::SetCursorPos({playX, rowY});
+    if (widgets::vectorIconButton(
+            "##player-play",
+            state.paused ? VectorIcon::Play : VectorIcon::Pause,
+            (state.paused ? "playback.refactorEditor.timeline.play"_tr() : "playback.refactorEditor.timeline.pause"_tr())
+                .c_str()
+        )) {
+        ctx.submitAction({EditorActionType::TogglePause});
+    }
+
+    ImGui::SetCursorPos({groupX, rowY});
+    if (ImGui::Button((fitLabel + "##player-fit").c_str(), {fitWidth, unit})) resetZoom();
+    widgets::itemTooltip("playback.refactorEditor.viewport.fitTooltip"_tr().c_str());
+
+    ImGui::SameLine(0.0f, gutter);
+    if (widgets::dropdownChip(
+            "##player-zoom",
+            zoomText,
+            "playback.refactorEditor.viewport.zoomTooltip"_tr().c_str(),
+            true,
+            ICON_SEARCH
+        )) {
+        widgets::openAnchoredPopup("##player-zoom-menu");
+    }
+    if (widgets::beginAnchoredPopup("##player-zoom-menu", unit * 4.0f)) {
+        ImGui::TextDisabled("%s", "playback.refactorEditor.viewport.zoomLevel"_tr(zoomPercent()).c_str());
+        ImGui::Separator();
+        if (ImGui::MenuItem("playback.refactorEditor.viewport.zoomFit"_tr().c_str(), nullptr, mZoom == 1.0f)) {
+            resetZoom();
+        }
+        ImVec2 const centre(
+            (mSceneRect.min.x + mSceneRect.max.x) * 0.5f,
+            (mSceneRect.min.y + mSceneRect.max.y) * 0.5f
+        );
+        for (int const percent : kZoomPresets) {
+            char label[16]{};
+            std::snprintf(label, sizeof(label), "%d%%", percent);
+            bool const enabled = mFitPixelScale > 0.0f;
+            if (ImGui::MenuItem(label, nullptr, mZoom != 1.0f && zoomPercent() == percent, enabled)) {
+                zoomAt(static_cast<float>(percent) / 100.0f / mFitPixelScale, centre);
+            }
+        }
+        widgets::endAnchoredPopup();
+    }
+
+    ImGui::SameLine(0.0f, gutter);
+    char aspectText[32]{};
+    if (char const* label = aspectLabel(mVideoAspectRatio)) std::snprintf(aspectText, sizeof(aspectText), "%s", label);
+    else std::snprintf(aspectText, sizeof(aspectText), "%.2f:1", mVideoAspectRatio);
+    std::string const ratioTooltip = "playback.refactorEditor.viewport.aspectTooltip"_tr() + ": " + aspectText;
+    if (widgets::dropdownChip("##player-ratio", ratioLabel.c_str(), ratioTooltip.c_str())) {
+        widgets::openAnchoredPopup("##player-ratio-menu");
+    }
+    if (widgets::beginAnchoredPopup("##player-ratio-menu")) {
+        for (auto const& preset : kAspectPresets) {
+            bool const current = std::abs(preset.ratio - mVideoAspectRatio) < 0.01f;
+            // Routed through the editor so the choice reaches the persisted layout preferences.
+            if (ImGui::MenuItem(preset.label, nullptr, current)) ctx.commands.setVideoAspectRatio(preset.ratio);
+        }
+        widgets::endAnchoredPopup();
+    }
+
+    ImGui::SameLine(0.0f, gutter);
+    bool const        fullscreen = ctx.commands.isViewportFullscreen();
+    std::string const fullscreenTooltip =
+        fullscreen ? "playback.refactorEditor.viewport.exitFullscreen"_tr()
+                   : "playback.refactorEditor.viewport.fullscreen"_tr() + " ("
+                         + input::KeyMap::displayString(input::EditorKeybind::ToggleViewportFullscreen) + ")";
+    if (widgets::vectorIconButton(
+            "##player-fullscreen",
+            fullscreen ? VectorIcon::Restore : VectorIcon::Maximize,
+            fullscreenTooltip.c_str(),
+            fullscreen
+        )) {
+        ctx.commands.toggleViewportFullscreen();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
 }
 
 void ViewportPanel::drawToolbar(PanelContext const& ctx) {
@@ -382,26 +563,6 @@ void ViewportPanel::drawToolbar(PanelContext const& ctx) {
         ctx.submitAction(std::move(action));
     }
 
-    ImGui::SameLine(0.0f, metrics::gutter());
-    char aspectText[32]{};
-    if (char const* label = aspectLabel(mVideoAspectRatio)) std::snprintf(aspectText, sizeof(aspectText), "%s", label);
-    else std::snprintf(aspectText, sizeof(aspectText), "%.2f:1", mVideoAspectRatio);
-    if (widgets::dropdownChip(
-            "viewport-aspect",
-            aspectText,
-            "playback.refactorEditor.viewport.aspectTooltip"_tr().c_str()
-        )) {
-        widgets::openAnchoredPopup("##viewport-aspect-menu");
-    }
-    if (widgets::beginAnchoredPopup("##viewport-aspect-menu")) {
-        for (auto const& preset : kAspectPresets) {
-            bool const current = std::abs(preset.ratio - mVideoAspectRatio) < 0.01f;
-            // Routed through the editor so the choice reaches the persisted layout preferences.
-            if (ImGui::MenuItem(preset.label, nullptr, current)) ctx.commands.setVideoAspectRatio(preset.ratio);
-        }
-        widgets::endAnchoredPopup();
-    }
-
     ImGui::SameLine(0.0f, metrics::gutter() * 2.0f);
     ImGui::SetCursorPosY((height - ImGui::GetFrameHeight()) * 0.5f);
     ImGui::Checkbox(
@@ -460,7 +621,7 @@ void ViewportPanel::drawToolbar(PanelContext const& ctx) {
         widgets::endAnchoredPopup();
     }
 
-    // Maximize sits with the transport controls; the camera-path toggle stays in the View menu.
+    // The camera-path toggle stays in the View menu.
     ImGui::SameLine(0.0f, metrics::gutter() * 2.0f);
     ImGui::SetCursorPosY((height - unit) * 0.5f);
     if (widgets::iconToggle(
@@ -537,50 +698,6 @@ void ViewportPanel::drawInfoOverlay(PanelContext const& ctx, ImVec2 const& video
     drawList->AddText({boxMin.x + pad, boxMin.y + pad * 0.75f}, theme::kText, position);
     drawList->AddText({boxMin.x + pad, boxMin.y + pad * 0.75f + lineY}, theme::kText, rotation);
     drawList->AddText({boxMin.x + pad, boxMin.y + pad * 0.75f + lineY * 2.0f}, theme::kTextDim, lens);
-}
-
-void ViewportPanel::drawFloatingTransport(PanelContext const& ctx, ImVec2 const& sceneMin, ImVec2 const& sceneMax) {
-    auto const&       state    = ctx.state;
-    float const       unit     = metrics::iconButton();
-    constexpr int     kButtons = 6;
-    float const       gap      = 2.0f;
-    float const       pad      = metrics::gutter();
-    std::string const timecode = widgets::formatTick(state.currentTick) + " / " + widgets::formatTick(state.totalTicks);
-    float const       textWidth = ImGui::CalcTextSize(timecode.c_str()).x;
-    float const       capsuleW  = unit * kButtons + gap * (kButtons - 1) + textWidth + pad * 3.0f;
-    float const       capsuleH  = unit + pad;
-    ImVec2 const      capsuleMin{
-        sceneMin.x + (sceneMax.x - sceneMin.x - capsuleW) * 0.5f,
-        sceneMax.y - capsuleH - pad * 2.0f
-    };
-    ImVec2 const capsuleMax{capsuleMin.x + capsuleW, capsuleMin.y + capsuleH};
-    // Published to the mouse hook so a click here stays with ImGui instead of grabbing the game camera.
-    mOverlayRect = {capsuleMin, capsuleMax};
-
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    drawList->AddRectFilled(capsuleMin, capsuleMax, theme::kOverlayBg, capsuleH * 0.5f);
-    drawList->AddRect(capsuleMin, capsuleMax, theme::kBorder, capsuleH * 0.5f);
-    drawList->AddText(
-        {capsuleMin.x + pad, capsuleMin.y + widgets::textOffsetInBox(capsuleH, timecode.c_str())},
-        theme::kTextDim,
-        timecode.c_str()
-    );
-
-    float const startX = capsuleMin.x + pad * 2.0f + textWidth;
-    float const y      = capsuleMin.y + pad * 0.5f;
-    using widgets::VectorIcon;
-    auto const button = [&](char const* id, int index, VectorIcon icon) {
-        ImGui::SetCursorScreenPos({startX + (unit + gap) * static_cast<float>(index), y});
-        return widgets::vectorIconButton(id, icon, nullptr);
-    };
-
-    if (button("##fv-start", 0, VectorIcon::SkipStart)) ctx.commands.seekTo(0);
-    if (button("##fv-back", 1, VectorIcon::StepBack)) ctx.commands.seekRelative(-widgets::kTicksPerSecond);
-    if (button("##fv-play", 2, state.paused ? VectorIcon::Play : VectorIcon::Pause))
-        ctx.submitAction({EditorActionType::TogglePause});
-    if (button("##fv-forward", 3, VectorIcon::StepForward)) ctx.commands.seekRelative(widgets::kTicksPerSecond);
-    if (button("##fv-end", 4, VectorIcon::SkipEnd)) ctx.commands.seekTo(state.totalTicks);
-    if (button("##fv-restore", 5, VectorIcon::Restore)) ctx.commands.toggleViewportMaximized();
 }
 
 void ViewportPanel::setGameTexture(ImTextureID texture) { mGameTexture = texture; }

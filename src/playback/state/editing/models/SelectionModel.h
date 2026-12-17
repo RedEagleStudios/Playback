@@ -4,6 +4,7 @@
 #include "SubActor.h"
 #include "Track.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -84,6 +85,9 @@ public:
     [[nodiscard]] bool                                 isKeyframeSelected(std::string const& trackId, int tick) const;
     [[nodiscard]] std::vector<SelectedKeyframe> const& keyframes() const { return mKeyframes; }
     [[nodiscard]] std::size_t                          keyframeCount() const { return mKeyframes.size(); }
+    // Counts the picks (select, setKeyframes, toggleKeyframe), not clears or prunes, so a view can follow each new
+    // pick, even of what was already selected.
+    [[nodiscard]] std::uint64_t pickCount() const { return mPickCount; }
 
     template <typename T>
     [[nodiscard]] const T* getAs() const {
@@ -94,6 +98,7 @@ public:
 private:
     std::optional<Selection>      mSelection;
     std::vector<SelectedKeyframe> mKeyframes;
+    std::uint64_t                 mPickCount{};
 };
 
 } // namespace playback::state::editing::model

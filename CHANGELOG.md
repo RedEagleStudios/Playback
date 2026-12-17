@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Keyframes for shader options: every option in the Preview page's **Shader** section has the ◀ ◆ ▶ key buttons. The diamond keys the option at the playhead, and once an option has keys every change to it keys it at the playhead; its keys show in the timeline's **World** layer as **Shader: <option>**, where right-clicking one sets its easing. Numeric options ease between their listed values, others step through their list in order; the pack reloads whenever the keyed value reaches another listed value, in the preview and in exports. **Use my Arke value** and **Use my Arke settings** also drop the keys.
+- A player bar under the viewport's picture, as in CapCut: the playhead's time and a play button, then **Full**, a zoom menu, **Ratio** and a full-screen button. The zoom (view only, never exported or saved; each replay opens fitted) offers **Fit** and 50% to 300% of the game's own pixels; `Ctrl+Wheel` over the picture zooms around the cursor and dragging with the middle mouse button pans a zoomed picture. Entity picking, camera paths, layers and the thirds grid follow the zoomed picture, and a left click flies the camera only where the picture shows.
+
+### Changed
+
+- Light layers are light blocks in the replay world instead of lights painted on the picture: **+ > Add light block** puts the game's own invisible light block a few blocks in front of the camera, so the game lights the blocks around it with its own shadows, in every shading mode, shader pack and export. The inspector sets its **Strength** (light level 0-15), **Colour temperature**, **Colour glow** and X, Y, Z (all keyable), and **Place in front of the camera** moves it; opacity and fades dim the level. The game's light has no colour, so the temperature tints a glow drawn around the block on the picture (it shows through walls). The Point, Spot, Strip and Ambient screen lights are gone: projects that have them open with each as an unplaced light block of the same colour and strength (keys of level, colour temperature and opacity kept), placed with **Place in front of the camera**.
+- Selecting a camera, layer, keyframe, marker or pose key anywhere (timeline, viewport, shortcuts) opens the inspector's page for it, whatever page was showing; the Stand-in page stays open for clicks on the Replay layer it marks. That page is now called **Adjustment** (was **Selection**).
+- The aspect-ratio picker moved from the viewport's toolbar to **Ratio** on the new player bar, with the same choices.
+- Maximize viewport is now full screen: `Ctrl+Shift+F`, **View > Full-screen viewport** or the bar's button hide the menu bar, inspector, timeline and status bar so the picture and its player bar fill the window; `Esc` or the button leaves it. It replaces the floating transport over a maximized picture and the timeline's maximize button.
+
 ## [0.4.0-mc26.60-re.5] - 2026-12-10
 
 RedEagleStudios fork release, built from `re-main`.

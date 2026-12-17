@@ -642,7 +642,9 @@ bool D3D12FrameTapBackend::capture(
 
     uint32_t const requested = mImpl->frameTap.captureDownsample();
     auto const     gain      = currentColorGain();
-    auto const     passes    = currentBlurPasses();
+    auto const     passes    = currentBlurPasses(
+        static_cast<float>(sourceDesc.Width) / static_cast<float>(std::max(1u, sourceDesc.Height))
+    );
     bool const downsample   = requested >= 2 && sourceDesc.Width % requested == 0 && sourceDesc.Height % requested == 0;
     auto       readbackDesc = sourceDesc;
     uint32_t   factor       = 1;

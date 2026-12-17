@@ -42,6 +42,9 @@ bool cameraMatchesSearch(const CameraEntity& camera, const WorldActor& worldActo
 } // namespace
 
 std::string propertyLabel(std::string_view property) {
+    if (auto const shader = shaderChannelParts(property)) {
+        return "playback.refactorEditor.properties.shaderOption"_tr(shader->second);
+    }
     std::string const key = "playback.refactorEditor.properties." + std::string{property};
     return std::string{ll::i18n::getInstance().get(key, {})};
 }

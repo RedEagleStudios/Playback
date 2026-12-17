@@ -24,18 +24,19 @@ class EditorCommands {
 public:
     virtual ~EditorCommands() = default;
 
-    virtual void               seekTo(int tick)            = 0;
-    virtual void               seekRelative(int tickDelta) = 0;
-    virtual void               toggleViewportMaximized()   = 0;
-    [[nodiscard]] virtual bool isViewportMaximized() const = 0;
-    virtual void               toggleCameraPath()          = 0;
-    [[nodiscard]] virtual bool isCameraPathVisible() const = 0;
-    virtual bool               deleteSelection()           = 0;
-    virtual bool               addKeyframeAtPlayhead()     = 0;
-    virtual bool               selectAllKeyframes()        = 0;
-    virtual bool               copySelection()             = 0;
-    virtual bool               pasteAtPlayhead()           = 0;
-    virtual bool               addMarkerAtPlayhead()       = 0;
+    virtual void               seekTo(int tick)             = 0;
+    virtual void               seekRelative(int tickDelta)  = 0;
+    // The viewport alone fills the editor window: menu bar, inspector, timeline and status bar hidden.
+    virtual void               toggleViewportFullscreen()   = 0;
+    [[nodiscard]] virtual bool isViewportFullscreen() const = 0;
+    virtual void               toggleCameraPath()           = 0;
+    [[nodiscard]] virtual bool isCameraPathVisible() const  = 0;
+    virtual bool               deleteSelection()            = 0;
+    virtual bool               addKeyframeAtPlayhead()      = 0;
+    virtual bool               selectAllKeyframes()         = 0;
+    virtual bool               copySelection()              = 0;
+    virtual bool               pasteAtPlayhead()            = 0;
+    virtual bool               addMarkerAtPlayhead()        = 0;
     // A pose keyframe for the entity (a player UUID or "entity:" choice) at the playhead, then selected.
     virtual void addPoseKeyAtPlayhead(std::string const& subject, std::string const& label) = 0;
 

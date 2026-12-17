@@ -6,13 +6,14 @@
 #include "playback/state/editing/models/WorldSettings.h"
 
 #include <array>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 
 namespace playback::editor::ui {
 
-enum class InspectorPage { Selection, StandIn, Export, Preview, Settings };
+enum class InspectorPage { Adjustment, StandIn, Export, Preview, Settings };
 
 class DetailsPanel {
 public:
@@ -23,7 +24,7 @@ public:
 
 private:
     void drawRail(PanelContext const& ctx, float width, float height);
-    void drawSelectionPage(PanelContext const& ctx);
+    void drawAdjustmentPage(PanelContext const& ctx);
     void drawExportPage(PanelContext const& ctx);
     void drawPreviewPage(PanelContext const& ctx);
     void drawSettingsPage(PanelContext const& ctx);
@@ -64,9 +65,11 @@ private:
     bool drawPoseKey(PanelContext const& ctx);
     void drawOverview(PanelContext const& ctx);
 
-    InspectorPage        mPage{InspectorPage::Selection};
+    InspectorPage        mPage{InspectorPage::Adjustment};
     // The page the rail showed last frame, so entering and leaving the Stand-in page can switch its marks on and off.
-    InspectorPage        mShownPage{InspectorPage::Selection};
+    InspectorPage        mShownPage{InspectorPage::Adjustment};
+    // The selection's pick count last seen, so each new pick opens the Adjustment page once.
+    std::uint64_t        mSeenPicks{};
     // A hire on its way: the new layer's id and the hire serial before it; the last failure's reason.
     std::string          mHireId;
     int                  mHireSerial{};

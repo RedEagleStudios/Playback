@@ -698,8 +698,8 @@ void TimelinePanel::drawTransportGroup(PanelContext const& ctx, int displayTick,
 
     float const timeWidth  = ImGui::CalcTextSize(timecode.c_str()).x;
     float const speedWidth = widgets::dropdownChipWidth(speedLabel);
-    float const groupWidth = timeWidth + metrics::gutter() * 2.0f + unit * 5.0f + 4.0f + metrics::gutter() * 2.0f
-                           + speedWidth + metrics::gutter() * 2.0f + unit;
+    float const groupWidth =
+        timeWidth + metrics::gutter() * 2.0f + unit * 5.0f + 4.0f + metrics::gutter() * 2.0f + speedWidth;
     float const startX = std::max(0.0f, (width - groupWidth) * 0.5f);
 
     // SameLine() restores Y to the line's first item, so the timecode is drawn rather than submitted.
@@ -769,19 +769,6 @@ void TimelinePanel::drawTransportGroup(PanelContext const& ctx, int displayTick,
         }
         widgets::endAnchoredPopup();
     }
-
-    bool const maximized = ctx.commands.isViewportMaximized();
-    ImGui::SameLine(0.0f, metrics::gutter() * 2.0f);
-    if (widgets::vectorIconButton(
-            "transport-maximize",
-            maximized ? VectorIcon::Restore : VectorIcon::Maximize,
-            (maximized ? "playback.refactorEditor.timeline.restore"_tr()
-                       : "playback.refactorEditor.timeline.maximize"_tr())
-                .c_str(),
-            maximized
-        )) {
-        ctx.commands.toggleViewportMaximized();
-    }
 }
 
 void TimelinePanel::drawTitleRow(PanelContext const& ctx, Layout const& layout, int displayTick, bool allowInput) {
@@ -813,13 +800,12 @@ void TimelinePanel::addLayer(
     state::editing::model::ShapeKind   shape,
     int                                points,
     state::editing::model::BlurStyle   blur,
-    state::editing::model::LightStyle  light,
     std::string const&                 asset
 ) {
     auto const* project = ctx.project();
     if (!project) return;
     int const tick = mPendingSeekTick >= 0 ? mPendingSeekTick : ctx.state.currentTick;
-    auto      item = overlays::makeLayer(*project, kind, tick, shape, points, blur, light);
+    auto      item = overlays::makeLayer(*project, kind, tick, shape, points, blur);
     if (kind == state::editing::model::OverlayKind::Model && !asset.empty()) {
         // A Minecraft block or item, named after it.
         item.model.file = asset;
@@ -957,18 +943,9 @@ void TimelinePanel::drawTrackHeaders(PanelContext const& ctx, Layout const& layo
             }
             ImGui::EndMenu();
         }
-        // Lights brighten the replay picture: a glow, a spot cone, a band of light or the whole frame.
-        if (ImGui::BeginMenu((ICON_LIGHT_POINT "  " + "playback.refactorEditor.layers.addLight"_tr()).c_str())) {
-            using state::editing::model::BlurStyle;
-            using state::editing::model::LightStyle;
-            for (auto const style : {LightStyle::Point, LightStyle::Spot, LightStyle::Strip, LightStyle::Ambient}) {
-                std::string const label =
-                    std::string(overlays::lightStyleIcon(style)) + "  " + overlays::lightStyleName(style);
-                if (ImGui::MenuItem(label.c_str())) {
-                    addLayer(ctx, OverlayKind::Light, ShapeKind::Rectangle, 3, BlurStyle::Gaussian, style);
-                }
-            }
-            ImGui::EndMenu();
+        // A light block in the replay world, lit by the game itself.
+        if (ImGui::MenuItem((ICON_LIGHT_POINT "  " + "playback.refactorEditor.layers.addLight"_tr()).c_str())) {
+            addLayer(ctx, OverlayKind::Light);
         }
         // Photos and videos on the furniture add-on's TVs and monitors in the replay world.
         if (ImGui::MenuItem((ICON_SCREEN "  " + "playback.refactorEditor.screen.add"_tr()).c_str())) {
@@ -985,7 +962,6 @@ void TimelinePanel::drawTrackHeaders(PanelContext const& ctx, Layout const& layo
             ShapeKind::Rectangle,
             3,
             state::editing::model::BlurStyle::Gaussian,
-            state::editing::model::LightStyle::Point,
             asset
         );
     }

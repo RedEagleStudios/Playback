@@ -1047,6 +1047,7 @@ void ReplaySession::clearReplayData() {
     // The cached recording reads go with the replay; the characters only while the world can still take packets.
     if (mReplayPlayer && mNetworkHandler) despawnStandIns();
     releaseScreens();
+    releaseLightBlocks();
     mStandIns.reset();
     {
         std::lock_guard lock(mStandInSpansMutex);
@@ -2811,12 +2812,18 @@ void ReplaySession::updateFrame() {
     keepReplayControllers();
     applyAnimationRestore();
     holdPausedAnimationState();
-    // Screen pictures at the frame's instant: the export's exact one, or the preview's between its ticks. A seek or a
-    // loading snapshot leaves them as they are until the world settles.
+    // Screen pictures and light blocks at the frame's instant: the export's exact one, or the preview's between its
+    // ticks. A seek or a loading snapshot leaves them as they are until the world settles.
     if (mExportTimelinePhase != ReplayExportTimelinePhase::Inactive) {
-        if (mExportScreenTime) updateScreens(static_cast<double>(mExportScreenTime->value()), true);
+        if (mExportScreenTime) {
+            updateScreens(static_cast<double>(mExportScreenTime->value()), true);
+            updateLightBlocks(static_cast<double>(mExportScreenTime->value()));
+        }
     } else if (!isSeekPending() && !mPendingSnapshotApply && !mPendingReplayDimension && !mChunkInjectionPending) {
-        if (auto const time = getCameraRenderSampleTime()) updateScreens(static_cast<double>(time->value()), false);
+        if (auto const time = getCameraRenderSampleTime()) {
+            updateScreens(static_cast<double>(time->value()), false);
+            updateLightBlocks(static_cast<double>(time->value()));
+        }
     }
 }
 
@@ -7154,7 +7161,15 @@ void ReplaySession::journalBlockChanges(Packet const& packet) {
             || chunk->mLoadState->load(std::memory_order_acquire) != ChunkState::Loaded) {
             return;
         }
-        mBlockJournal.push_back({mCurrentTick, dimensionId, pos, layer, region.getBlock(pos, layer).mNetworkId});
+        uint runtimeId = region.getBlock(pos, layer).mNetworkId;
+        // Under a light block, the block it replaced is what a seek back puts there.
+        if (layer == 0) {
+            auto const placed = std::ranges::find_if(mPlacedLights, [&](PlacedLight const& light) {
+                return light.dimension == dimensionId && light.pos == pos && light.light == runtimeId;
+            });
+            if (placed != mPlacedLights.end()) runtimeId = placed->original;
+        }
+        mBlockJournal.push_back({mCurrentTick, dimensionId, pos, layer, runtimeId});
     };
 
     switch (packet.getId()) {
@@ -7189,17 +7204,22 @@ void ReplaySession::rewindBlockJournal(int fromTick) {
         auto const entry = mBlockJournal.back();
         mBlockJournal.pop_back();
         if (entry.dimension != dimensionId) continue;
-        auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::UpdateBlock);
-        if (!packet || !packet->mHandler) continue;
-        auto& update        = static_cast<UpdateBlockPacket&>(*packet);
-        update.mPos         = entry.pos;
-        update.mLayer       = entry.layer;
-        update.mUpdateFlags = static_cast<uchar>(3);
-        update.mRuntimeId   = entry.runtimeId;
-        mInjectingPacket.store(packet.get(), std::memory_order_release);
-        InjectionReset reset{mInjectingPacket};
-        packet->mHandler->handle(mNetworkHandler->mServerGuid.get(), *mNetworkHandler, packet);
+        sendBlock(entry.pos, entry.layer, entry.runtimeId);
     }
+}
+
+void ReplaySession::sendBlock(BlockPos const& pos, uint layer, uint runtimeId) {
+    if (!mNetworkHandler) return;
+    auto packet = MinecraftPackets::createPacket(MinecraftPacketIds::UpdateBlock);
+    if (!packet || !packet->mHandler) return;
+    auto& update        = static_cast<UpdateBlockPacket&>(*packet);
+    update.mPos         = pos;
+    update.mLayer       = layer;
+    update.mUpdateFlags = static_cast<uchar>(3);
+    update.mRuntimeId   = runtimeId;
+    mInjectingPacket.store(packet.get(), std::memory_order_release);
+    InjectionReset reset{mInjectingPacket};
+    packet->mHandler->handle(mNetworkHandler->mServerGuid.get(), *mNetworkHandler, packet);
 }
 
 void ReplaySession::invalidateSnapshotColumns(Packet const& packet) {
@@ -8731,6 +8751,95 @@ void ReplaySession::setScreens(std::vector<OverlayItem> const& layers) {
     mScreenLayersChanged = true;
 }
 
+void ReplaySession::setLightBlocks(std::vector<OverlayItem> const& layers) {
+    std::lock_guard lock(mLightLayersMutex);
+    size_t          count = 0;
+    bool            same  = true;
+    for (auto const& layer : layers) {
+        if (layer.kind != OverlayKind::Light) continue;
+        same = same && count < mLightLayers.size() && mLightLayers[count] == layer;
+        ++count;
+    }
+    if (same && count == mLightLayers.size()) return;
+    mLightLayers.clear();
+    for (auto const& layer : layers) {
+        if (layer.kind == OverlayKind::Light) mLightLayers.push_back(layer);
+    }
+}
+
+void ReplaySession::updateLightBlocks(double tick) {
+    if (!mReplayPlayer || !mNetworkHandler) return;
+    auto const* dimension = mReplayDimension.load(std::memory_order_acquire);
+    if (!dimension) return;
+    std::vector<OverlayItem> layers;
+    {
+        std::lock_guard lock(mLightLayersMutex);
+        layers = mLightLayers;
+    }
+    if (layers.empty() && mPlacedLights.empty()) return;
+    auto&       chunkSource = *dimension->mChunkSource;
+    auto const& region      = mReplayPlayer->getDimensionBlockSourceConst();
+    int const   dimensionId = dimension->getDimensionId().mValue;
+    auto const  loaded      = [&](BlockPos const& pos) {
+        auto chunk = chunkSource.getExistingChunk(ChunkPos{pos});
+        return chunk && !chunk->mIsEmptyClientChunk
+            && chunk->mLoadState->load(std::memory_order_acquire) == ChunkState::Loaded;
+    };
+
+    // The light block each active layer wants; the topmost layer wins a block.
+    struct Wanted {
+        BlockPos pos;
+        uint     light{};
+    };
+    std::vector<Wanted> wanted;
+    for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
+        auto const state = state::editing::model::lightBlockAt(*layer, tick);
+        if (!state) continue;
+        BlockPos const pos{state->x, state->y, state->z};
+        if (std::ranges::any_of(wanted, [&](Wanted const& other) { return other.pos == pos; })) continue;
+        // The game's light blocks, one per level: minecraft:light_block_0 to minecraft:light_block_15.
+        auto const block = Block::tryGetFromRegistry(HashedString{"minecraft:light_block_" + std::to_string(state->level)});
+        if (!block) continue;
+        wanted.push_back({pos, block->mNetworkId});
+    }
+
+    // Lights that went out or moved give their block back, unless the replay has put another there since.
+    std::erase_if(mPlacedLights, [&](PlacedLight const& placed) {
+        if (placed.dimension != dimensionId) return true;
+        if (std::ranges::any_of(wanted, [&](Wanted const& want) { return want.pos == placed.pos; })) return false;
+        if (loaded(placed.pos) && region.getBlock(placed.pos, 0).mNetworkId == placed.light) {
+            sendBlock(placed.pos, 0, placed.original);
+        }
+        return true;
+    });
+    // A light whose block the replay or a reloaded chunk replaced goes back in, over the new block.
+    for (auto const& want : wanted) {
+        if (!loaded(want.pos)) continue;
+        uint const current = region.getBlock(want.pos, 0).mNetworkId;
+        auto const placed  = std::ranges::find(mPlacedLights, want.pos, &PlacedLight::pos);
+        if (placed == mPlacedLights.end()) {
+            mPlacedLights.push_back({dimensionId, want.pos, want.light, current});
+        } else {
+            if (current == want.light) continue;
+            if (current != placed->light) placed->original = current;
+            placed->light = want.light;
+        }
+        sendBlock(want.pos, 0, want.light);
+    }
+}
+
+void ReplaySession::releaseLightBlocks() {
+    if (mReplayPlayer && mNetworkHandler) {
+        int const dimensionId = mReplayPlayer->getDimensionId().mValue;
+        for (auto const& placed : mPlacedLights) {
+            if (placed.dimension == dimensionId) sendBlock(placed.pos, 0, placed.original);
+        }
+    }
+    mPlacedLights.clear();
+    std::lock_guard lock(mLightLayersMutex);
+    mLightLayers.clear();
+}
+
 std::vector<ReplayScreenTarget> ReplaySession::screenTargets() const {
     std::lock_guard lock(mScreenTargetsMutex);
     return mScreenTargets;
@@ -8747,6 +8856,7 @@ void ReplaySession::setExportScreenTime(std::optional<visuals::ReplaySampleTime>
     mExportScreenTime = time;
     if (time && mActive && mReplayWorldJoined && mReplayPlayer && mNetworkHandler) {
         updateScreens(static_cast<double>(time->value()), true);
+        updateLightBlocks(static_cast<double>(time->value()));
     }
 }
 

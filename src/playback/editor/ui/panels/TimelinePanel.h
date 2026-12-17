@@ -104,7 +104,6 @@ private:
         state::editing::model::ShapeKind   shape  = state::editing::model::ShapeKind::Rectangle,
         int                                points = 3,
         state::editing::model::BlurStyle   blur   = state::editing::model::BlurStyle::Gaussian,
-        state::editing::model::LightStyle  light  = state::editing::model::LightStyle::Point,
         std::string const&                 asset  = {}
     );
     void applyPendingSelection(PanelContext const& ctx);

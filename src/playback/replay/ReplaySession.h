@@ -554,6 +554,17 @@ private:
     int                                             mScreenTargetsAge{};
     // The instant the export frame being rendered shows.
     std::optional<visuals::ReplaySampleTime>        mExportScreenTime;
+    // Light layers (setLightBlocks), for any thread; then, on the client thread, the light blocks placed in the replay
+    // world and the block each replaced.
+    struct PlacedLight {
+        int      dimension{};
+        BlockPos pos;
+        uint     light{};
+        uint     original{};
+    };
+    std::mutex                                      mLightLayersMutex;
+    std::vector<state::editing::model::OverlayItem> mLightLayers;
+    std::vector<PlacedLight>                        mPlacedLights;
     mutable MediaProbeCache                         mMediaProbes;
 
 public:
@@ -786,6 +797,13 @@ private:
     // Holds the screen on its slot; recorded entity data for a held screen is noted and replaced with the slot's.
     void holdScreen(ScreenShowing const& showing, Actor& actor);
     void filterScreenPacket(MinecraftPacketIds packetId, Packet& packet);
+    // Light layers. updateLightBlocks puts the light block of every layer active at `tick` in the replay world (the
+    // topmost layer wins a block) and gives the blocks of the others back. A block the replay changes under a light is
+    // taken as the one to give back. Client thread, every frame.
+    void updateLightBlocks(double tick);
+    // Gives every light block's block back.
+    void releaseLightBlocks();
+    void sendBlock(BlockPos const& pos, uint layer, uint runtimeId);
     void sendScreenData(
         uint64_t                                runtimeId,
         std::optional<int>                      variant,
@@ -917,6 +935,9 @@ public:
     // The project's Screen layers (the overlays of kind Screen are kept, the rest ignored). Called every frame; only a
     // change costs more than the comparison. Any thread.
     void setScreens(std::vector<state::editing::model::OverlayItem> const& layers);
+    // The project's Light layers (the overlays of kind Light are kept, the rest ignored). Called every frame; only a
+    // change costs more than the comparison. Any thread.
+    void setLightBlocks(std::vector<state::editing::model::OverlayItem> const& layers);
     // The furniture screens the replay world has had, present ones first, nearest the camera first. Any thread.
     [[nodiscard]] std::vector<ReplayScreenTarget> screenTargets() const;
     // Seconds a video (or animated GIF) file plays; nullopt for an image, an unreadable file, or while it is being read

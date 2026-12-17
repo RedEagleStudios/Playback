@@ -34,18 +34,13 @@ struct BlurPass {
     // shines.
     float mix{1.0f};
 
-    // A light instead of a blur (style, amount, angle, feather, area and invert are then unused): the picture is lit
-    // in linear light, out = in * (1 + colour * level * falloff * mix), so it brightens what is there (a negative level
-    // darkens). Geometry uses centreX/Y, width, height and rotation as described for each LightStyle.
-    bool                              light{};
-    state::editing::model::LightStyle lightStyle{state::editing::model::LightStyle::Point};
-    // Linear RGB: the Kelvin colour times the filter.
+    // A light block's glow instead of a blur (style, amount, angle, feather, area and invert are then unused): the
+    // picture is lit in linear light, out = in * (1 + colour * level * falloff * mix), falling off smoothly from the
+    // centre (centreX/Y) to the edge of a circle `width` across.
+    bool light{};
+    // Linear RGB: the Kelvin colour.
     float colour[3]{1.0f, 1.0f, 1.0f};
     float level{1.0f};
-    // 0 a soft falloff over the whole reach, 1 a hard edge.
-    float hardness{};
-    // Spot: the cone's half angle in degrees.
-    float spread{30.0f};
 };
 
 // The project's blur layers; any thread. The controller sets them whenever the project changes.
@@ -61,9 +56,10 @@ void setBlurPreviewAspect(float aspect);
 void setBlurExportAspect(std::optional<float> aspect);
 
 // The blurs to apply to the frame being presented now, in layer order: evaluated at the rendered view's sample time
-// (the camera projection's), so keyed values and fades follow the frame exactly in preview and export. Empty when
+// (the camera projection's), so keyed values and fades follow the frame exactly in preview and export. Light glows
+// sit where the camera projection puts their block in a texture of `textureAspect` (width / height). Empty when
 // nothing blurs.
-[[nodiscard]] std::vector<BlurPass> currentBlurPasses();
+[[nodiscard]] std::vector<BlurPass> currentBlurPasses(float textureAspect);
 
 // The frame aspect the passes are laid out in: the export's while one runs, else the preview's.
 [[nodiscard]] float blurFrameAspect();

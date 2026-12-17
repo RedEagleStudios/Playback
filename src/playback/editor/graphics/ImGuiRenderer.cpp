@@ -804,13 +804,10 @@ struct ImGuiRenderer::Impl {
             auto const frameAspect = replayEditor.takePreviewFrameAspectRequest();
             if (exporting::isExportActive(state.exportStatus.state)) {
                 setReplayGameViewport(0.0f, 0.0f, 0.0f, 0.0f);
-                setReplayGameViewportExclusion(0.0f, 0.0f, 0.0f, 0.0f);
             } else {
                 previewFrameAspect = frameAspect;
                 auto viewport      = replayEditor.viewportVideoRect();
                 setReplayGameViewport(viewport.min.x, viewport.min.y, viewport.max.x, viewport.max.y);
-                auto overlay = replayEditor.viewportOverlayRect();
-                setReplayGameViewportExclusion(overlay.min.x, overlay.min.y, overlay.max.x, overlay.max.y);
             }
         }
         requestPreviewFrameAspect(previewFrameAspect);
@@ -1662,13 +1659,10 @@ bool ImGuiRenderer::renderInternal(
             auto const frameAspect = replayEditor.takePreviewFrameAspectRequest();
             if (exporting::isExportActive(state.exportStatus.state)) {
                 setReplayGameViewport(0.0f, 0.0f, 0.0f, 0.0f);
-                setReplayGameViewportExclusion(0.0f, 0.0f, 0.0f, 0.0f);
             } else {
                 previewFrameAspect = frameAspect;
                 auto viewport      = replayEditor.viewportVideoRect();
                 setReplayGameViewport(viewport.min.x, viewport.min.y, viewport.max.x, viewport.max.y);
-                auto overlay = replayEditor.viewportOverlayRect();
-                setReplayGameViewportExclusion(overlay.min.x, overlay.min.y, overlay.max.x, overlay.max.y);
             }
         }
         requestPreviewFrameAspect(previewFrameAspect);
@@ -1734,8 +1728,10 @@ bool ImGuiRenderer::renderInternal(
             f.commandList->ResourceBarrier(1, &grading);
         }
         // Blurs land on the graded picture; the pass leaves the texture in COPY_DEST, as it found it.
-        if (auto const passes = currentBlurPasses(); !passes.empty() && p.previewBlur.ready(p.device.Get())
-                                                     && p.previewBlur.supports(f.gameTexture.Get())) {
+        auto const gameDesc = f.gameTexture->GetDesc();
+        if (auto const passes =
+                currentBlurPasses(static_cast<float>(gameDesc.Width) / static_cast<float>(std::max(1u, gameDesc.Height)));
+            !passes.empty() && p.previewBlur.ready(p.device.Get()) && p.previewBlur.supports(f.gameTexture.Get())) {
             p.previewBlur.apply(
                 f.commandList.Get(),
                 f.gameTexture.Get(),

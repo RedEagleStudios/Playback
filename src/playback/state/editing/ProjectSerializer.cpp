@@ -528,12 +528,10 @@ json toJson(OverlayItem const& item) {
          }                                             },
         {"light",
          json{
-             {"style", static_cast<int>(item.light.style)},
+             {"position", item.light.position ? toJson(*item.light.position) : json(nullptr)},
              {"level", item.light.level},
-             {"hardness", item.light.hardness},
              {"kelvin", item.light.kelvin},
-             {"filter", json::array({item.light.filter[0], item.light.filter[1], item.light.filter[2]})},
-             {"spread", item.light.spread},
+             {"glow", item.light.glow},
          }                                             },
         {"standIn",
          json{
@@ -639,20 +637,17 @@ OverlayItem overlayFrom(json const& node) {
         out.feather = std::max(0.0f, finiteOr(*blur, "feather", out.feather));
         out.invert  = boolOr(*blur, "invert", out.invert);
     }
+    // Projects from before light blocks hold screen lights: no position, and a level where 1 doubled the picture's
+    // brightness. They become unplaced light blocks of the same colour, at full level for a full-strength light.
+    bool screenLight = false;
     if (auto const* light = objectAt(node, "light")) {
-        auto& out    = item.light;
-        out.style    = enumOr(*light, "style", out.style, static_cast<int>(LightStyle::Ambient));
-        out.level    = std::clamp(finiteOr(*light, "level", out.level), -1.0f, 20.0f);
-        out.hardness = std::clamp(finiteOr(*light, "hardness", out.hardness), 0.0f, 1.0f);
-        out.kelvin   = std::clamp(finiteOr(*light, "kelvin", out.kelvin), 1000.0f, 40000.0f);
-        out.spread   = std::clamp(finiteOr(*light, "spread", out.spread), 0.5f, 89.0f);
-        if (auto const filter = light->find("filter"); filter != light->end() && filter->is_array() && filter->size() == 3) {
-            for (size_t channel = 0; channel < 3; ++channel) {
-                if ((*filter)[channel].is_number()) {
-                    out.filter[channel] = std::clamp((*filter)[channel].get<float>(), 0.0f, 1.0f);
-                }
-            }
-        }
+        auto& out   = item.light;
+        screenLight = !light->contains("position");
+        if (objectAt(*light, "position")) out.position = vec3From(*light, "position", {});
+        float const level = finiteOr(*light, "level", out.level);
+        out.level  = std::clamp(screenLight ? level * LightSettings::MaxLevel : level, 0.0f, LightSettings::MaxLevel);
+        out.kelvin = std::clamp(finiteOr(*light, "kelvin", out.kelvin), 1000.0f, 40000.0f);
+        out.glow   = std::clamp(finiteOr(*light, "glow", out.glow), 0.0f, 1.0f);
     }
     if (auto const* standIn = objectAt(node, "standIn")) {
         auto& out        = item.standIn;
@@ -689,6 +684,17 @@ OverlayItem overlayFrom(json const& node) {
         out.brightness   = std::clamp(finiteOr(*screen, "brightness", out.brightness), 0.0f, 200.0f);
     }
     item.channels = channelsFrom(node, "channels");
+    if (screenLight && item.kind == OverlayKind::Light) {
+        // A screen light's frame placement, size, hardness, gel and spot angle mean nothing in the world.
+        std::erase_if(item.channels, [](auto const& entry) {
+            return entry.first != "opacity" && entry.first != "lightLevel" && entry.first != "lightKelvin";
+        });
+        if (auto level = item.channels.find("lightLevel"); level != item.channels.end()) {
+            for (auto& [tick, key] : level->second) {
+                key.value = std::clamp(key.value * LightSettings::MaxLevel, 0.0f, LightSettings::MaxLevel);
+            }
+        }
+    }
     return item;
 }
 

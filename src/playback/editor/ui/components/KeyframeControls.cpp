@@ -56,7 +56,8 @@ ValueChannel const* channelOf(ValueChannels const& channels, std::string const& 
     return channel == channels.end() || channel->second.empty() ? nullptr : &channel->second;
 }
 
-// The label line: name on the left, then ◀ ◆ ▶ on the right. Returns what the buttons did.
+// The label line: name on the left (none: the buttons join the line's last item), then ◀ ◆ ▶ on the right. Returns
+// what the buttons did.
 struct HeaderClicks {
     bool               toggle{};
     std::optional<int> seek;
@@ -66,15 +67,15 @@ struct HeaderClicks {
 HeaderClicks header(
     char const*         id,
     char const*         icon,
-    std::string const&  label,
+    std::string const*  label,
     ValueChannel const* channel,
     bool                keyedHere,
     int                 tick
 ) {
     HeaderClicks clicks;
     ImGui::PushID(id);
-    if (icon) ImGui::TextDisabled("%s  %s", icon, label.c_str());
-    else ImGui::TextDisabled("%s", label.c_str());
+    if (label && icon) ImGui::TextDisabled("%s  %s", icon, label->c_str());
+    else if (label) ImGui::TextDisabled("%s", label->c_str());
 
     float const size  = std::floor(ImGui::GetTextLineHeight() + 2.0f * metrics::scale());
     float const right = ImGui::GetContentRegionMax().x;
@@ -156,7 +157,46 @@ bool easingPopup(char const* id, ValueChannels& channels, std::vector<std::strin
     return changed;
 }
 
+// One property's header: its diamond keys it at the playhead holding `current`, or removes the key there.
+RowResult keyedHeader(
+    char const*        id,
+    char const*        icon,
+    std::string const* label,
+    ValueChannels&     channels,
+    std::string const& name,
+    int                tick,
+    float              current
+) {
+    RowResult           result;
+    ValueChannel const* channel   = channelOf(channels, name);
+    bool const          keyedHere = channel && channel->contains(tick);
+    auto const          clicks    = header(id, icon, label, channel, keyedHere, tick);
+    if (clicks.toggle) {
+        if (keyedHere) {
+            channels[name].erase(tick);
+            state::editing::model::pruneChannels(channels);
+        } else {
+            channels[name].insert_or_assign(tick, ValueKey{current});
+        }
+        result.changed = true;
+    }
+    result.seek = clicks.seek;
+    if (easingPopup(id, channels, {name}, tick, clicks.easingMenu)) result.changed = true;
+    return result;
+}
+
 } // namespace
+
+RowResult keyHeader(
+    char const*        id,
+    std::string const* label,
+    ValueChannels&     channels,
+    std::string const& name,
+    int                tick,
+    float              current
+) {
+    return keyedHeader(id, nullptr, label, channels, name, tick, current);
+}
 
 RowResult groupHeader(
     char const*                                     id,
@@ -170,7 +210,7 @@ RowResult groupHeader(
     RowResult           result;
     ValueChannel const* first     = channelOf(channels, names.front());
     bool const          keyedHere = first && first->contains(tick);
-    auto const          clicks    = header(id, icon, label, first, keyedHere, tick);
+    auto const          clicks    = header(id, icon, &label, first, keyedHere, tick);
     if (clicks.toggle) {
         for (auto const& name : names) {
             if (keyedHere) channels[name].erase(tick);
@@ -213,23 +253,9 @@ RowResult propertyRow(
     char const*         format,
     float               displayScale
 ) {
-    RowResult         result;
-    ValueChannel const* channel   = channelOf(channels, name);
-    bool const          keyedHere = channel && channel->contains(tick);
+    ValueChannel const* channel = channelOf(channels, name);
     float const current = channel ? state::editing::model::sampleChannel(*channel, tick).value_or(staticValue) : staticValue;
-
-    auto const clicks = header(id, icon, label, channel, keyedHere, tick);
-    if (clicks.toggle) {
-        if (keyedHere) {
-            channels[name].erase(tick);
-            state::editing::model::pruneChannels(channels);
-        } else {
-            channels[name].insert_or_assign(tick, ValueKey{current});
-        }
-        result.changed = true;
-    }
-    result.seek = clicks.seek;
-    if (easingPopup(id, channels, {name}, tick, clicks.easingMenu)) result.changed = true;
+    RowResult   result  = keyedHeader(id, icon, &label, channels, name, tick, current);
 
     float shown = current * displayScale;
     ImGui::SetNextItemWidth(-1.0f);
@@ -267,7 +293,7 @@ RowResult colorRow(
             channel ? state::editing::model::sampleChannel(*channel, tick).value_or(staticValue[index]) : staticValue[index];
     }
 
-    auto const clicks = header(id, icon, label, first, keyedHere, tick);
+    auto const clicks = header(id, icon, &label, first, keyedHere, tick);
     if (clicks.toggle) {
         for (int index = 0; index < 3; ++index) {
             if (keyedHere) channels[names[index]].erase(tick);

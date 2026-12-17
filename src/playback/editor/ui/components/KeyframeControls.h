@@ -37,6 +37,18 @@ RowResult propertyRow(
     float                                 displayScale = 1.0f
 );
 
+// A property whose field is drawn by the caller: the label line (or, with no label, ◀ ◆ ▶ alone at the end of the
+// line's last item). The diamond keys `channels[name]` at the playhead holding `current`, or removes the key there;
+// right-click sets its easing.
+RowResult keyHeader(
+    char const*                           id,
+    std::string const*                    label,
+    state::editing::model::ValueChannels& channels,
+    std::string const&                    name,
+    int                                   tick,
+    float                                 current
+);
+
 // An RGB colour keyed as one: its three channels are `name` + "R", "G" and "B".
 RowResult colorRow(
     char const*                           id,

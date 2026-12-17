@@ -46,8 +46,8 @@ public:
 
     void               seekTo(int tick) override;
     void               seekRelative(int tickDelta) override;
-    void               toggleViewportMaximized() override { mViewportMaximized = !mViewportMaximized; }
-    [[nodiscard]] bool isViewportMaximized() const override { return mViewportMaximized; }
+    void               toggleViewportFullscreen() override { mViewportFullscreen = !mViewportFullscreen; }
+    [[nodiscard]] bool isViewportFullscreen() const override { return mViewportFullscreen; }
     void               toggleCameraPath() override;
     [[nodiscard]] bool isCameraPathVisible() const override { return mCameraPathVisible; }
     bool               deleteSelection() override;
@@ -104,7 +104,6 @@ public:
     void                      setGameTexture(ImTextureID texture) { mViewportPanel.setGameTexture(texture); }
     [[nodiscard]] ImTextureID gameTexture() const { return mViewportPanel.gameTexture(); }
     [[nodiscard]] Rect        viewportVideoRect() const { return mViewportPanel.videoRect(); }
-    [[nodiscard]] Rect        viewportOverlayRect() const { return mViewportPanel.overlayRect(); }
     [[nodiscard]] std::optional<float> takePreviewFrameAspectRequest() {
         return mViewportPanel.takeFrameAspectRequest();
     }
@@ -119,7 +118,7 @@ private:
 
     [[nodiscard]] PanelContext frameContext();
 
-    bool mViewportMaximized{false};
+    bool mViewportFullscreen{false};
     bool mCameraPathVisible{true};
 
     ModeManager&  mModeManager{ModeManager::getInstance()};
@@ -177,9 +176,10 @@ private:
     void saveLayoutPreferences() const;
     void syncTimelineViewPreferences(std::string_view replayPath);
     void updateExitHold();
-    // The project's option values for the Rendered pack, with the World fog override mapped onto the pack's options.
-    [[nodiscard]] std::map<std::string, std::string> shaderOptionsFor(state::editing::model::WorldSettings const& world
-    ) const;
+    // The project's option values for the Rendered pack at `tick`, keyed options at their keyed values, with the World
+    // fog override mapped onto the pack's options.
+    [[nodiscard]] std::map<std::string, std::string>
+    shaderOptionsFor(state::editing::model::WorldSettings const& world, double tick) const;
 
     friend class EditMode;
     friend class RenderMode;

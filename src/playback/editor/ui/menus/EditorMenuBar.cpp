@@ -296,7 +296,8 @@ struct ShortcutGroup {
         {"playback.refactorEditor.shortcuts.application"_tr(),
          {
              {key(EditorKeybind::OpenExport), "playback.refactorEditor.shortcuts.export"_tr()},
-             {key(EditorKeybind::ToggleViewportMaximized), "playback.refactorEditor.shortcuts.viewport"_tr()},
+             {key(EditorKeybind::ToggleViewportFullscreen), "playback.refactorEditor.shortcuts.viewport"_tr()},
+             {"Ctrl+Wheel", "playback.refactorEditor.shortcuts.viewportZoom"_tr()},
              {shortcutPair(EditorKeybind::DecreaseUiScale, EditorKeybind::IncreaseUiScale),
               "playback.refactorEditor.shortcuts.uiScale"_tr()},
              {key(EditorKeybind::ResetUiScale), "playback.refactorEditor.shortcuts.uiScaleReset"_tr()},
@@ -410,6 +411,10 @@ void EditorMenuBar::markExportPoint(bool isIn, int tick, int totalTicks) {
 
 void EditorMenuBar::draw(PanelContext const& ctx) {
     drawMenus(ctx);
+    drawDialogs(ctx);
+}
+
+void EditorMenuBar::drawDialogs(PanelContext const& ctx) {
     drawShortcutDialog();
     drawExportDialog(ctx);
 }
@@ -564,12 +569,12 @@ void EditorMenuBar::drawMenus(PanelContext const& ctx) {
             }
             ImGui::Separator();
             if (ImGui::MenuItem(
-                    "playback.refactorEditor.timeline.maximize"_tr().c_str(),
-                    input::KeyMap::displayString(input::EditorKeybind::ToggleViewportMaximized).c_str(),
-                    ctx.commands.isViewportMaximized(),
+                    "playback.refactorEditor.viewport.fullscreen"_tr().c_str(),
+                    input::KeyMap::displayString(input::EditorKeybind::ToggleViewportFullscreen).c_str(),
+                    ctx.commands.isViewportFullscreen(),
                     viewEnabled
                 )) {
-                ctx.commands.toggleViewportMaximized();
+                ctx.commands.toggleViewportFullscreen();
             }
             widgets::endMenu();
         }

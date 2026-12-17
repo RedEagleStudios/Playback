@@ -61,30 +61,20 @@ void EditMode::draw(PanelContext const& ctx) {
     // Panels paint their own toolbars and rails edge to edge, so their windows carry no padding.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
-    if (editor.isViewportMaximized()) {
-        ImGui::SetNextWindowPos(ImVec2(0, kMenuHeight));
-        ImGui::SetNextWindowSize(ImVec2(displaySize.x, contentHeight));
+    if (editor.isViewportFullscreen()) {
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(displaySize);
         ImGui::Begin(
-            "##MaximizedViewport",
+            "##FullscreenViewport",
             nullptr,
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar
                 | ImGuiWindowFlags_NoScrollWithMouse | inputBlock
         );
-        editor.mViewportPanel.draw(ctx, true);
-        ImGui::End();
-
-        ImGui::SetNextWindowPos(ImVec2(0, displaySize.y - kStatusHeight));
-        ImGui::SetNextWindowSize(ImVec2(displaySize.x, kStatusHeight));
-        ImGui::Begin(
-            "##StatusPanel",
-            nullptr,
-            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar
-                | ImGuiWindowFlags_NoScrollWithMouse | inputBlock
-        );
-        editor.mStatusPanel.draw(ctx);
+        editor.mViewportPanel.draw(ctx);
+        // The menu bar is hidden, but the export and shortcut dialogs still open from their shortcuts.
+        editor.mMenuBar.drawDialogs(ctx);
         ImGui::End();
         ImGui::PopStyleVar();
-        drawMenuBar();
         return;
     }
 
@@ -116,7 +106,7 @@ void EditMode::draw(PanelContext const& ctx) {
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar
                 | ImGuiWindowFlags_NoScrollWithMouse | panelLayer | inputBlock
         );
-        editor.mViewportPanel.draw(ctx, false);
+        editor.mViewportPanel.draw(ctx);
         ImGui::End();
     }
 

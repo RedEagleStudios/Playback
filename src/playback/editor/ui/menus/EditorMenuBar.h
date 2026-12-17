@@ -11,6 +11,8 @@ namespace playback::editor::ui {
 class EditorMenuBar {
 public:
     void               draw(PanelContext const& ctx);
+    // The export and shortcut dialogs alone, for when the bar is hidden (full-screen viewport); draw() includes them.
+    void               drawDialogs(PanelContext const& ctx);
     // frameAspect is the viewport's frame shape; an output size of another shape is moved onto it.
     void               openExportDialog(int totalTicks, bool ffmpegAvailable, float frameAspect);
     [[nodiscard]] bool isAnyMenuOpen() const;

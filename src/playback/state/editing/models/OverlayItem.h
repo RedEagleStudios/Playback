@@ -5,16 +5,18 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <optional>
 #include <string_view>
 #include <string>
 #include <vector>
 
 namespace playback::state::editing::model {
 
-// A layer over the replay picture, in the preview and in every export: a title, a shape, a model placed in the world
-// (a Mine-imator file, or a Minecraft block or item), a blur of the picture, a light on it, or a Stand-in (a recorded
-// player's actions played again by another character). Items later in EditorStateExt::overlays draw on top of earlier
-// ones; blurs and lights act on the replay picture, in layer order, under every title, shape and model.
+// A layer over the replay, in the preview and in every export: a title, a shape, a model placed in the world (a
+// Mine-imator file, or a Minecraft block or item), a blur of the picture, a light block in the world, or a Stand-in (a
+// recorded player's actions played again by another character). Items later in EditorStateExt::overlays draw on top of
+// earlier ones; blurs and light glows act on the replay picture, in layer order, under every title, shape and model.
 enum class OverlayKind : uint8_t { Title, Shape, Model, Blur, Light, StandIn, Screen };
 
 // Polygon: a regular polygon of `points` corners (3 is a triangle; many approach a circle).
@@ -113,24 +115,21 @@ struct BlurSettings {
     bool operator==(BlurSettings const&) const = default;
 };
 
-// Point: a glow around the position, the size of the layer's width x height, turned by its rotation. Spot: a cone from
-// the position towards the rotation (0 points right, clockwise), reaching the layer's height, `spread` degrees either
-// side. Strip: a band through the position along the rotation, the layer's height thick, as light through a window.
-// Ambient: the whole frame alike.
-enum class LightStyle : uint8_t { Point, Spot, Strip, Ambient };
-
+// A light block in the replay world: the game's own invisible light block in the block that holds `position`, so the
+// game lights what is around it, with its own shadows, in every shading mode and shader pack and in exports. The game's
+// light has no colour, so the colour temperature tints a glow drawn on the picture around the block instead; the glow
+// shows through walls, as the picture has no depth. The layer's opacity and fades scale the level.
 struct LightSettings {
-    LightStyle style{LightStyle::Point};
-    // How much brighter the lit picture gets at full strength: 1 doubles it; negative darkens.
-    float level{1.0f};
-    // 0 fades over the whole reach, 1 a hard edge.
-    float hardness{0.2f};
+    // World coordinates; nullopt until placed (a screen light from an older project has no place in the world).
+    std::optional<Vec3> position;
+    // The block's light level, 0 to MaxLevel, rounded: 15 is glowstone's, 14 a torch's.
+    float level{MaxLevel};
     // Colour temperature: 1000 K candle orange to 12000 K blue sky; 6500 K is white.
     float kelvin{6500.0f};
-    // A gel over the light, multiplied with the temperature's colour.
-    std::array<float, 3> filter{1.0f, 1.0f, 1.0f};
-    // Spot: half the cone's angle, in degrees.
-    float spread{25.0f};
+    // How much the glow brightens the picture at the block, 0 to 1, fading over the light's reach; 0 draws none.
+    float glow{0.25f};
+
+    static constexpr float MaxLevel = 15.0f;
 
     bool operator==(LightSettings const&) const = default;
 };
@@ -269,13 +268,12 @@ struct OverlayItem {
     if (name == "blurAmount") return &item.blur.amount;
     if (name == "blurAngle") return &item.blur.angle;
     if (name == "blurFeather") return &item.blur.feather;
+    if (name == "lightX") return item.light.position ? &item.light.position->x : nullptr;
+    if (name == "lightY") return item.light.position ? &item.light.position->y : nullptr;
+    if (name == "lightZ") return item.light.position ? &item.light.position->z : nullptr;
     if (name == "lightLevel") return &item.light.level;
-    if (name == "lightHardness") return &item.light.hardness;
     if (name == "lightKelvin") return &item.light.kelvin;
-    if (name == "lightFilterR") return &item.light.filter[0];
-    if (name == "lightFilterG") return &item.light.filter[1];
-    if (name == "lightFilterB") return &item.light.filter[2];
-    if (name == "lightSpread") return &item.light.spread;
+    if (name == "lightGlow") return &item.light.glow;
     if (name == "standInX") return &item.standIn.offset.x;
     if (name == "standInY") return &item.standIn.offset.y;
     if (name == "standInZ") return &item.standIn.offset.z;
@@ -295,6 +293,38 @@ struct OverlayItem {
         if (float* field = overlayProperty(result, name)) *field = *value;
     }
     return result;
+}
+
+// A light layer's block as it stands at `tick`: the block that holds its position, and its level with keys, opacity and
+// fades applied. Nullopt while the layer is off or unplaced, or its level rounds to 0.
+struct LightBlockState {
+    int x{};
+    int y{};
+    int z{};
+    int level{};
+
+    bool operator==(LightBlockState const&) const = default;
+};
+
+[[nodiscard]] inline std::optional<LightBlockState> lightBlockAt(OverlayItem const& layer, double tick) {
+    if (layer.kind != OverlayKind::Light) return std::nullopt;
+    float const fade = layer.fadeAt(tick);
+    if (fade <= 0.0f) return std::nullopt;
+    auto const item = overlayAt(layer, tick);
+    auto const& position = item.light.position;
+    if (!position || !std::isfinite(position->x) || !std::isfinite(position->y) || !std::isfinite(position->z)) {
+        return std::nullopt;
+    }
+    float const level   = std::isfinite(item.light.level) ? std::clamp(item.light.level, 0.0f, LightSettings::MaxLevel) : 0.0f;
+    float const opacity = std::isfinite(item.transform.opacity) ? std::clamp(item.transform.opacity, 0.0f, 1.0f) : 1.0f;
+    int const   shown   = static_cast<int>(std::lround(level * opacity * fade));
+    if (shown <= 0) return std::nullopt;
+    return LightBlockState{
+        static_cast<int>(std::floor(position->x)),
+        static_cast<int>(std::floor(position->y)),
+        static_cast<int>(std::floor(position->z)),
+        shown,
+    };
 }
 
 // Moves only the layer's start edge: its keys stay where they are on the timeline, so they shift within the layer. A

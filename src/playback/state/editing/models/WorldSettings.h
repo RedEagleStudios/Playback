@@ -4,7 +4,9 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "PropertyChannel.h"
@@ -80,8 +82,8 @@ struct WorldSettings {
     // [-1, 1]: cool to warm, and green to magenta.
     float temperature{};
     float tint{};
-    // Keyed numbers (worldProperty names), each on its own, by replay tick; a property without keys keeps the value
-    // above. The switches are never keyed.
+    // Keyed numbers (worldProperty names, and shaderChannelName for shader pack options), each on its own, by replay
+    // tick; a property without keys keeps the value above. The switches are never keyed.
     ValueChannels channels;
 
     static constexpr float MaxExposure = 3.0f;
@@ -128,6 +130,25 @@ struct WorldSettings {
 }
 
 inline constexpr char const* WorldTimeOfDay = "timeOfDay";
+
+// A shader pack option keys as "shader:<pack>:<option>"; its key values are those of shaderKeyValue.
+inline constexpr std::string_view ShaderChannelPrefix = "shader:";
+
+[[nodiscard]] inline std::string shaderChannelName(std::string_view pack, std::string_view option) {
+    std::string name{ShaderChannelPrefix};
+    name.append(pack).append(":").append(option);
+    return name;
+}
+
+// The pack and option a shader channel keys; nullopt for any other name. The pack name may hold ':', the option not.
+[[nodiscard]] inline std::optional<std::pair<std::string_view, std::string_view>> shaderChannelParts(std::string_view name
+) {
+    if (!name.starts_with(ShaderChannelPrefix)) return std::nullopt;
+    name.remove_prefix(ShaderChannelPrefix.size());
+    auto const split = name.rfind(':');
+    if (split == std::string_view::npos) return std::nullopt;
+    return std::pair{name.substr(0, split), name.substr(split + 1)};
+}
 
 // A property's value as set (not keyed).
 [[nodiscard]] inline float worldStaticValue(WorldSettings const& world, std::string_view name) {

@@ -100,8 +100,16 @@ void OverlayPreview::draw(
         mItems.clear();
         return;
     }
-    auto const width  = static_cast<uint32_t>(std::max(0.0f, std::round(frameMax.x - frameMin.x)));
-    auto const height = static_cast<uint32_t>(std::max(0.0f, std::round(frameMax.y - frameMin.y)));
+    float const frameWidth  = frameMax.x - frameMin.x;
+    float const frameHeight = frameMax.y - frameMin.y;
+    // A zoomed viewport's frame can be several times the display: the layers render at most display-sized and are
+    // stretched over it, so zooming never grows the texture or the render.
+    ImVec2 const display = ImGui::GetIO().DisplaySize;
+    float const  fit     = std::min(
+        {1.0f, display.x / std::max(1.0f, frameWidth), display.y / std::max(1.0f, frameHeight)}
+    );
+    auto const width  = static_cast<uint32_t>(std::max(0.0f, std::round(frameWidth * fit)));
+    auto const height = static_cast<uint32_t>(std::max(0.0f, std::round(frameHeight * fit)));
     if (width < 2 || height < 2 || !ensureTexture(width, height)) return;
 
     // Models follow the camera, so a flying view re-renders them every frame; flat layers only when they change.
@@ -114,19 +122,24 @@ void OverlayPreview::draw(
         mItems          = items;
         mTick           = tick;
         mViewProjection = viewProjection;
-        mDrawn          = overlay::renderOverlays(items, tick, width, height, models ? camera : std::nullopt, mImage);
+        // The camera's picture is placed in frame units; the render may be smaller than the frame.
+        std::optional<overlay::OverlayCamera> rendered;
+        if (models) {
+            float const scaleX  = static_cast<float>(width) / frameWidth;
+            float const scaleY  = static_cast<float>(height) / frameHeight;
+            rendered            = camera;
+            rendered->ndcLeft   *= scaleX;
+            rendered->ndcRight  *= scaleX;
+            rendered->ndcTop    *= scaleY;
+            rendered->ndcBottom *= scaleY;
+        }
+        mDrawn = overlay::renderOverlays(items, tick, width, height, rendered, mImage);
         if (mDrawn) upload();
     }
     if (!mDrawn) return;
     float const u = static_cast<float>(mImage.width) / static_cast<float>(mTexture->Width);
     float const v = static_cast<float>(mImage.height) / static_cast<float>(mTexture->Height);
-    drawList->AddImage(
-        mTexture->GetTexRef(),
-        frameMin,
-        {frameMin.x + static_cast<float>(mImage.width), frameMin.y + static_cast<float>(mImage.height)},
-        {0.0f, 0.0f},
-        {u, v}
-    );
+    drawList->AddImage(mTexture->GetTexRef(), frameMin, frameMax, {0.0f, 0.0f}, {u, v});
 }
 
 } // namespace playback::editor::ui

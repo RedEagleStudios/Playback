@@ -32,7 +32,7 @@ enum class EditorKeybind : uint8_t {
     IncreaseUiScale,
     DecreaseUiScale,
     ResetUiScale,
-    ToggleViewportMaximized,
+    ToggleViewportFullscreen,
     MarkExportIn,
     MarkExportOut,
     TogglePlayback,

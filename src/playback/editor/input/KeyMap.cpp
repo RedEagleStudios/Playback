@@ -60,7 +60,7 @@ constexpr KeyBinding kBindings[] = {
     {EditorKeybind::IncreaseUiScale,         "playback.editor.increaseUiScale",  VK_OEM_PLUS,  true,  true,  false},
     {EditorKeybind::DecreaseUiScale,         "playback.editor.decreaseUiScale",  VK_OEM_MINUS, true,  true,  false},
     {EditorKeybind::ResetUiScale,            "playback.editor.resetUiScale",     '0',          true,  true,  false},
-    {EditorKeybind::ToggleViewportMaximized, "playback.editor.maximizeViewport", 'F',          true,  true,  false},
+    {EditorKeybind::ToggleViewportFullscreen, "playback.editor.fullscreenViewport", 'F',        true,  true,  false},
     {EditorKeybind::NamedOnly,               "playback.editor.toggleUI",         VK_F1,        false, false, false},
     {EditorKeybind::ToggleFollowPerspective, "playback.editor.togglePerspective", VK_F5,       false, false, false},
 };

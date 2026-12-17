@@ -237,6 +237,12 @@ std::optional<float> number(std::string_view text) {
     return value;
 }
 
+// Whether every value the option lists is a number, so keys can hold the values themselves.
+bool numericValues(ShaderOption const& option) {
+    return !option.values.empty()
+        && std::ranges::all_of(option.values, [](std::string const& value) { return number(value).has_value(); });
+}
+
 } // namespace
 
 std::string ShaderPackInfo::text(std::string const& key, std::string_view fallback) const {
@@ -286,6 +292,23 @@ std::string nearestShaderValue(ShaderOption const& option, float value) {
         nearest  = candidate;
     }
     return nearest;
+}
+
+std::optional<float> shaderKeyValue(ShaderOption const& option, std::string_view value) {
+    if (option.toggle) return value == "true" ? 1.0f : 0.0f;
+    if (numericValues(option)) return number(value);
+    auto const found = std::ranges::find(option.values, value);
+    if (found == option.values.end()) return std::nullopt;
+    return static_cast<float>(found - option.values.begin());
+}
+
+std::string shaderValueAtKey(ShaderOption const& option, float key) {
+    if (option.toggle) return key >= 0.5f ? "true" : "false";
+    if (option.values.empty()) return {};
+    if (numericValues(option)) return nearestShaderValue(option, key);
+    long const last  = static_cast<long>(option.values.size()) - 1;
+    long const index = std::isfinite(key) ? std::clamp(std::lround(key), 0L, last) : 0L;
+    return option.values[static_cast<std::size_t>(index)];
 }
 
 } // namespace playback::integration

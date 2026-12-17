@@ -7,6 +7,7 @@
 namespace playback::state::editing::model {
 
 void SelectionModel::select(Selection sel) {
+    ++mPickCount;
     mSelection = std::move(sel);
     mKeyframes.clear();
     if (auto const* key = std::get_if<SelectedKeyframe>(&*mSelection)) mKeyframes.push_back(*key);
@@ -22,11 +23,13 @@ void SelectionModel::setKeyframes(std::vector<SelectedKeyframe> keys) {
         clear();
         return;
     }
+    ++mPickCount;
     mSelection = keys.back();
     mKeyframes = std::move(keys);
 }
 
 void SelectionModel::toggleKeyframe(SelectedKeyframe key) {
+    ++mPickCount;
     auto const it = std::ranges::find_if(mKeyframes, [&](auto const& entry) {
         return entry.trackId == key.trackId && entry.tick == key.tick;
     });

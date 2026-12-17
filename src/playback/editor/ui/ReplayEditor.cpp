@@ -75,7 +75,7 @@ void ReplayEditor::shutdown() {
     saveLayoutPreferences();
     mTimelineViewPreferences.clear();
     mActiveReplayPath.clear();
-    mViewportMaximized = false;
+    mViewportFullscreen = false;
     mViewportPanel.clearCameraPath();
     mFrameState = nullptr;
     mSubmit     = nullptr;
@@ -191,18 +191,32 @@ void ReplayEditor::syncViewShading(playback::state::EditorState const& state) {
     }
     integration::applyArkeShader(
         mRenderShaderPack,
-        state.project ? shaderOptionsFor(state::editing::model::worldAt(state.project->world, state.currentTick))
+        state.project ? shaderOptionsFor(
+                            state::editing::model::worldAt(state.project->world, state.currentTick),
+                            state.currentTick
+                        )
                       : std::map<std::string, std::string>{}
     );
 }
 
-std::map<std::string, std::string> ReplayEditor::shaderOptionsFor(state::editing::model::WorldSettings const& world
-) const {
+std::map<std::string, std::string>
+ReplayEditor::shaderOptionsFor(state::editing::model::WorldSettings const& world, double tick) const {
     std::map<std::string, std::string> options;
     if (auto const project = world.shaderOptions.find(mRenderShaderPack); project != world.shaderOptions.end()) {
         options = project->second;
     }
-    if (!world.overrideFog || !mShaderPackInfo) return options;
+    if (!mShaderPackInfo) return options;
+    // Keyed options take their value at the tick; the pack reloads only when that lands on another listed value.
+    for (auto const& [name, channel] : world.channels) {
+        auto const parts = state::editing::model::shaderChannelParts(name);
+        if (!parts || parts->first != mRenderShaderPack) continue;
+        auto const* option = mShaderPackInfo->option(std::string(parts->second));
+        auto const  key    = state::editing::model::sampleChannel(channel, tick);
+        if (option && key) {
+            options.insert_or_assign(std::string(parts->second), integration::shaderValueAtKey(*option, *key));
+        }
+    }
+    if (!world.overrideFog) return options;
     // The World fog override reaches a pack through the options it declares for it; packs without them keep their
     // own fog. Each value snaps to the nearest one the pack lists.
     auto const set = [&](char const* name, float value) {
@@ -355,6 +369,8 @@ void ReplayEditor::saveLayoutPreferences() const {
 void ReplayEditor::syncTimelineViewPreferences(std::string_view replayPath) {
     if (mActiveReplayPath == replayPath) return;
     mViewportPanel.clearCameraPath();
+    // The viewport's zoom is a viewing aid for this replay only; each replay opens fitted.
+    mViewportPanel.resetZoom();
     bool const enteringReplay = mActiveReplayPath.empty() && !replayPath.empty();
 
     if (!mActiveReplayPath.empty()) {
@@ -577,8 +593,8 @@ void ReplayEditor::handleKeyboardShortcuts() {
         return;
     }
 
-    if (mViewportMaximized && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        mViewportMaximized = false;
+    if (mViewportFullscreen && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        mViewportFullscreen = false;
         return;
     }
     if (input::KeyMap::pressed(EditorKeybind::ClearSelection)) {
@@ -621,8 +637,8 @@ void ReplayEditor::handleKeyboardShortcuts() {
         submitAction({playback::state::EditorActionType::RedoEditorEdit});
         return;
     }
-    if (input::KeyMap::pressed(EditorKeybind::ToggleViewportMaximized)) {
-        toggleViewportMaximized();
+    if (input::KeyMap::pressed(EditorKeybind::ToggleViewportFullscreen)) {
+        toggleViewportFullscreen();
         return;
     }
     if (input::KeyMap::pressed(EditorKeybind::OpenExport)) {

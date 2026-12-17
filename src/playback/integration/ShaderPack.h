@@ -41,4 +41,12 @@ struct ShaderPackInfo {
 // numeric values.
 [[nodiscard]] std::string nearestShaderValue(ShaderOption const& option, float value);
 
+// An option's value as a key value: a toggle 1 when "true", else 0; a choice whose values are all numbers, that
+// number; any other choice, the value's index in its list. Nullopt for a choice value the option does not list.
+[[nodiscard]] std::optional<float> shaderKeyValue(ShaderOption const& option, std::string_view value);
+
+// The value a key value stands for, as shaderKeyValue encodes it: a toggle on from 0.5, else the listed value with the
+// nearest number or index. Empty when the option lists no values.
+[[nodiscard]] std::string shaderValueAtKey(ShaderOption const& option, float key);
+
 } // namespace playback::integration
