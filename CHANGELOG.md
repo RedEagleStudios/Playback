@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-mc26.60-re.6] - 2026-12-21
+
+RedEagleStudios fork release, built from `re-main`.
+
 ### Added
 
 - Keyframes for shader options: every option in the Preview page's **Shader** section has the ◀ ◆ ▶ key buttons. The diamond keys the option at the playhead, and once an option has keys every change to it keys it at the playhead; its keys show in the timeline's **World** layer as **Shader: <option>**, where right-clicking one sets its easing. Numeric options ease between their listed values, others step through their list in order; the pack reloads whenever the keyed value reaches another listed value, in the preview and in exports. **Use my Arke value** and **Use my Arke settings** also drop the keys.
