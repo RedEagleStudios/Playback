@@ -288,6 +288,8 @@ void ViewportPanel::draw(PanelContext const& ctx) {
     drawPlayerBar(ctx, {sceneMin.x, sceneMax.y}, sceneSize.x, barHeight);
 }
 
+float ViewportPanel::chromeHeight() { return metrics::toolbarRow() * 2.0f; }
+
 void ViewportPanel::resetZoom() {
     mZoom = 1.0f;
     mPan  = {};

@@ -78,6 +78,14 @@ public:
     [[nodiscard]] UiScaleTier uiScaleTier() const override { return mUiScaleTier; }
     void                      setUiScaleTier(UiScaleTier tier) override;
 
+    [[nodiscard]] layout::Settings const& layoutSettings() const override { return mLayout; }
+    void                                  setLayoutSettings(layout::Settings layout) override;
+    void                                  resetLayout() override;
+    void                                  beginPanelMove(layout::MovablePanel panel) override { mPanelMove = panel; }
+    [[nodiscard]] bool isPanelMoving(layout::MovablePanel panel) const override { return mPanelMove == panel; }
+    [[nodiscard]] bool isLayoutSnapEnabled() const override { return mLayoutSnap; }
+    void               setLayoutSnapEnabled(bool enabled) override;
+
     [[nodiscard]] bool  isHudElementShown(visuals::HudElement element) const override;
     void                setHudElementShown(visuals::HudElement element, bool shown) override;
     [[nodiscard]] bool  isRecorderNameTagShown() const override;
@@ -143,8 +151,10 @@ private:
     bool  mFollowExitTapArmed{false};
     float mExitHoldSeconds{};
 
-    float       mDetailsWidthRatio{0.28f};
-    float       mTimelineHeightRatio{0.35f};
+    layout::Settings mLayout;
+    bool             mLayoutSnap{true};
+    // The panel a grip is dragging to another dock, until the mouse is let go.
+    std::optional<layout::MovablePanel> mPanelMove;
     float       mVideoAspectRatio{16.0f / 9.0f};
     UiScaleTier mUiScaleTier{UiScaleTier::Auto};
 

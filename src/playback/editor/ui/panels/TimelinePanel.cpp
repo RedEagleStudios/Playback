@@ -3,6 +3,7 @@
 #include "playback/editor/ui/EditorTheme.h"
 #include "playback/editor/ui/components/EasingPresetPicker.h"
 #include "playback/editor/ui/components/KeyframeControls.h"
+#include "playback/editor/ui/components/PanelGrip.h"
 #include "playback/editor/ui/components/PlayerPicker.h"
 #include "playback/editor/ui/components/OverlayEditing.h"
 #include "playback/editor/ui/components/StandInDraft.h"
@@ -679,9 +680,13 @@ void TimelinePanel::resetZoom() {
 void TimelinePanel::drawTitleLabel(PanelContext const& ctx, float height) {
     auto const        project = ctx.state.project;
     std::string const title   = "playback.refactorEditor.timeline.title"_tr();
+    float const       unit    = metrics::iconButton();
     float const       rowY    = std::max(0.0f, widgets::textOffsetInBox(height, title.c_str()));
+    // The grip before the title moves the timeline to the window's other edge or across its whole width.
+    ImGui::SetCursorPos({metrics::gutter() * 0.5f, std::max(0.0f, (height - unit) * 0.5f)});
+    panelGrip(ctx, layout::MovablePanel::Timeline, "playback.refactorEditor.layout.moveTimeline"_tr().c_str());
     // ImGui adds no offset of its own here, so the cursor Y is the text's draw Y.
-    ImGui::SetCursorPos({metrics::gutter(), rowY});
+    ImGui::SetCursorPos({metrics::gutter() * 0.5f + unit + metrics::gutter() * 0.5f, rowY});
     ImGui::TextDisabled("%s", title.c_str());
     if (!project) return;
     ImGui::SameLine(0.0f, metrics::gutter());

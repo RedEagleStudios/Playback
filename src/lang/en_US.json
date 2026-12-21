@@ -160,6 +160,22 @@
                 "documentation": "Documentation",
                 "about": "About"
             },
+            "layout": {
+                "menu": "Layout",
+                "inspectorLeft": "Inspector on Left",
+                "inspectorRight": "Inspector on Right",
+                "timelineTop": "Timeline on Top",
+                "timelineBottom": "Timeline on Bottom",
+                "timelineFullWidth": "Full-width Timeline",
+                "snap": "Snap Panel Edges",
+                "reset": "Reset Layout",
+                "moveInspector": "Drag to move the inspector to the other side; click for layout options",
+                "moveTimeline": "Drag to move the timeline to the top or bottom, or over the inspector for full width; click for layout options",
+                "viewport": "Viewport",
+                "inspector": "Inspector",
+                "snapDefault": "Default size (hold Alt to drag freely)",
+                "snapFillPicture": "Picture fills the viewport (hold Alt to drag freely)"
+            },
             "common": {
                 "ok": "OK",
                 "noActiveProject": "No replay project is active."

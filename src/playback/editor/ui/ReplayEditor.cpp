@@ -101,6 +101,19 @@ void ReplayEditor::setUiScaleTier(UiScaleTier tier) {
     saveLayoutPreferences();
 }
 
+void ReplayEditor::setLayoutSettings(layout::Settings layout) {
+    if (mLayout == layout) return;
+    mLayout = layout;
+    saveLayoutPreferences();
+}
+
+void ReplayEditor::resetLayout() { setLayoutSettings({}); }
+
+void ReplayEditor::setLayoutSnapEnabled(bool enabled) {
+    mLayoutSnap = enabled;
+    saveLayoutPreferences();
+}
+
 bool ReplayEditor::isHudElementShown(visuals::HudElement element) const { return visuals::isHudElementShown(element); }
 
 void ReplayEditor::setHudElementShown(visuals::HudElement element, bool shown) {
@@ -238,12 +251,13 @@ ReplayEditor::shaderOptionsFor(state::editing::model::WorldSettings const& world
 }
 
 void ReplayEditor::loadLayoutPreferences() {
-    mDetailsWidthRatio   = 0.28f;
-    mTimelineHeightRatio = 0.35f;
-    mVideoAspectRatio    = 16.0f / 9.0f;
-    mCameraPathVisible   = true;
-    mUiScaleTier         = UiScaleTier::Auto;
-    mViewShading         = ViewShading::Rendered;
+    mLayout     = {};
+    mLayoutSnap = true;
+    mPanelMove.reset();
+    mVideoAspectRatio  = 16.0f / 9.0f;
+    mCameraPathVisible = true;
+    mUiScaleTier       = UiScaleTier::Auto;
+    mViewShading       = ViewShading::Rendered;
     mRenderShaderPack.clear();
     mRenderShaderPackChosen = false;
     mTimelinePanel.setViewPreferences(0.30f, 1.0f, 0.0f);
@@ -269,10 +283,26 @@ void ReplayEditor::loadLayoutPreferences() {
                 mRenderShaderPack       = shaderPack->get<std::string>();
                 mRenderShaderPackChosen = true;
             }
-            mDetailsWidthRatio =
-                std::clamp(readFiniteFloat(config, "detailsWidthRatio", mDetailsWidthRatio), 0.15f, 0.50f);
-            mTimelineHeightRatio =
-                std::clamp(readFiniteFloat(config, "timelineHeightRatio", mTimelineHeightRatio), 0.18f, 0.65f);
+            mLayout.inspectorRatio = std::clamp(
+                readFiniteFloat(config, "detailsWidthRatio", mLayout.inspectorRatio),
+                0.15f,
+                layout::kMaxInspectorRatio
+            );
+            mLayout.timelineRatio = std::clamp(
+                readFiniteFloat(config, "timelineHeightRatio", mLayout.timelineRatio),
+                0.15f,
+                layout::kMaxTimelineRatio
+            );
+            auto const side = config.find("inspectorSide");
+            if (side != config.end() && side->is_string() && side->get<std::string>() == "left") {
+                mLayout.inspectorSide = layout::InspectorSide::Left;
+            }
+            auto const edge = config.find("timelineEdge");
+            if (edge != config.end() && edge->is_string() && edge->get<std::string>() == "top") {
+                mLayout.timelineEdge = layout::TimelineEdge::Top;
+            }
+            mLayout.timelineFullWidth = readBool(config, "timelineFullWidth", mLayout.timelineFullWidth);
+            mLayoutSnap               = readBool(config, "snapLayout", mLayoutSnap);
             mVideoAspectRatio = std::clamp(readFiniteFloat(config, "videoAspectRatio", mVideoAspectRatio), 0.25f, 4.0f);
             float const trackListWidthRatio =
                 readFiniteFloat(config, "trackListWidthRatio", mTimelinePanel.trackListWidthRatio());
@@ -347,16 +377,20 @@ void ReplayEditor::saveLayoutPreferences() const {
     };
 
     nlohmann::ordered_json config{
-        {"detailsWidthRatio",   mDetailsWidthRatio                        },
-        {"timelineHeightRatio", mTimelineHeightRatio                      },
-        {"videoAspectRatio",    mVideoAspectRatio                         },
-        {"showCameraPath",      mCameraPathVisible                        },
-        {"uiScale",             std::string(uiScaleTierName(mUiScaleTier))},
-        {"viewShading",         std::string(viewShadingName(mViewShading))},
-        {"trackListWidthRatio", mTimelinePanel.trackListWidthRatio()      },
-        {"hud",                 std::move(hud)                            },
-        {"previewAudio",        std::move(previewAudio)                   },
-        {"timelineViews",       std::move(timelineViews)                  }
+        {"detailsWidthRatio",   mLayout.inspectorRatio                                                 },
+        {"timelineHeightRatio", mLayout.timelineRatio                                                  },
+        {"inspectorSide",       mLayout.inspectorSide == layout::InspectorSide::Left ? "left" : "right"},
+        {"timelineEdge",        mLayout.timelineEdge == layout::TimelineEdge::Top ? "top" : "bottom"   },
+        {"timelineFullWidth",   mLayout.timelineFullWidth                                              },
+        {"snapLayout",          mLayoutSnap                                                            },
+        {"videoAspectRatio",    mVideoAspectRatio                                                      },
+        {"showCameraPath",      mCameraPathVisible                                                     },
+        {"uiScale",             std::string(uiScaleTierName(mUiScaleTier))                             },
+        {"viewShading",         std::string(viewShadingName(mViewShading))                             },
+        {"trackListWidthRatio", mTimelinePanel.trackListWidthRatio()                                   },
+        {"hud",                 std::move(hud)                                                         },
+        {"previewAudio",        std::move(previewAudio)                                                },
+        {"timelineViews",       std::move(timelineViews)                                               }
     };
     // Unpicked, the pack follows Arke's own setting rather than being pinned to vanilla.
     if (mRenderShaderPackChosen) config["renderShaderPack"] = mRenderShaderPack;

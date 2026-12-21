@@ -160,6 +160,22 @@
                 "documentation": "文档",
                 "about": "关于"
             },
+            "layout": {
+                "menu": "布局",
+                "inspectorLeft": "检查器在左侧",
+                "inspectorRight": "检查器在右侧",
+                "timelineTop": "时间线在顶部",
+                "timelineBottom": "时间线在底部",
+                "timelineFullWidth": "时间线占满宽度",
+                "snap": "面板边缘吸附",
+                "reset": "重置布局",
+                "moveInspector": "拖动可将检查器移到另一侧；单击查看布局选项",
+                "moveTimeline": "拖动可将时间线移到顶部或底部，拖到检查器上方则占满宽度；单击查看布局选项",
+                "viewport": "视口",
+                "inspector": "检查器",
+                "snapDefault": "默认大小（按住 Alt 可自由拖动）",
+                "snapFillPicture": "画面填满视口（按住 Alt 可自由拖动）"
+            },
             "common": {
                 "ok": "确定",
                 "noActiveProject": "当前没有活动的回放项目。"

@@ -36,6 +36,8 @@ public:
     void               setInfoOverlayVisible(bool visible) { mInfoOverlayVisible = visible; }
     [[nodiscard]] bool isAutoPreviewEnabled() const { return mAutoPreview; }
     void               setAutoPreviewEnabled(bool enabled) { mAutoPreview = enabled; }
+    // The panel's height that is not picture outside full screen: the toolbar over it and the player bar under it.
+    [[nodiscard]] static float chromeHeight();
 
 private:
     void drawToolbar(PanelContext const& ctx);

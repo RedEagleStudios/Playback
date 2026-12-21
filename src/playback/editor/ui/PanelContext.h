@@ -2,6 +2,7 @@
 
 #include "playback/editor/graphics/CameraRenderHooks.h"
 #include "playback/editor/graphics/ReplayUILayout.h"
+#include "playback/editor/ui/EditorLayout.h"
 #include "playback/editor/ui/ViewShading.h"
 #include "playback/integration/ShaderPack.h"
 #include "playback/state/EditorAction.h"
@@ -62,6 +63,17 @@ public:
 
     [[nodiscard]] virtual UiScaleTier uiScaleTier() const              = 0;
     virtual void                      setUiScaleTier(UiScaleTier tier) = 0;
+
+    // Where the panels sit and how big they are. A panel's grip hands the panel over with `beginPanelMove`; the editor
+    // then shows where it can dock and docks it where the mouse is let go.
+    [[nodiscard]] virtual layout::Settings const& layoutSettings() const                          = 0;
+    virtual void                                  setLayoutSettings(layout::Settings layout)      = 0;
+    virtual void                                  resetLayout()                                   = 0;
+    virtual void                                  beginPanelMove(layout::MovablePanel panel)      = 0;
+    [[nodiscard]] virtual bool                    isPanelMoving(layout::MovablePanel panel) const = 0;
+    // Resize bands pull onto the default sizes and the size where the picture fills the viewport.
+    [[nodiscard]] virtual bool isLayoutSnapEnabled() const        = 0;
+    virtual void               setLayoutSnapEnabled(bool enabled) = 0;
 
     // What the replay shows and plays; the HUD choices carry over to an export, the audio ones are preview-only.
     [[nodiscard]] virtual bool  isHudElementShown(visuals::HudElement element) const        = 0;

@@ -3,6 +3,7 @@
 #include "playback/editor/input/KeyMap.h"
 #include "playback/editor/ui/EditorTheme.h"
 #include "playback/editor/ui/components/Widgets.h"
+#include "playback/editor/ui/components/PanelGrip.h"
 #include "playback/editor/ui/iconfont.h"
 #include "playback/exporting/ExportPlanCompiler.h"
 
@@ -566,6 +567,11 @@ void EditorMenuBar::drawMenus(PanelContext const& ctx) {
                     viewEnabled
                 )) {
                 ctx.commands.setSnapEnabled(!ctx.commands.isSnapEnabled());
+            }
+            ImGui::Separator();
+            if (widgets::beginMenu("playback.refactorEditor.layout.menu"_tr().c_str(), viewEnabled)) {
+                layoutMenuItems(ctx);
+                widgets::endMenu();
             }
             ImGui::Separator();
             if (ImGui::MenuItem(

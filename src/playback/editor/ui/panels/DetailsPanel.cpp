@@ -5,6 +5,7 @@
 #include "playback/editor/ui/components/EasingPresetPicker.h"
 #include "playback/editor/ui/components/KeyframeControls.h"
 #include "playback/editor/ui/components/OverlayEditing.h"
+#include "playback/editor/ui/components/PanelGrip.h"
 #include "playback/editor/ui/components/PlayerPicker.h"
 #include "playback/editor/ui/components/StandInDraft.h"
 #include "playback/editor/ui/components/PropertyControls.h"
@@ -270,6 +271,10 @@ void DetailsPanel::drawRail(PanelContext const& ctx, float width, float height) 
         }
         y += button + 2.0f;
     }
+    // The grip at the rail's foot moves the inspector to the window's other side.
+    float const gripY = std::max(y, origin.y + height - button - 4.0f);
+    ImGui::SetCursorScreenPos({origin.x + (width - button) * 0.5f, gripY});
+    panelGrip(ctx, layout::MovablePanel::Inspector, "playback.refactorEditor.layout.moveInspector"_tr().c_str());
     (void)exportActive;
 }
 
